@@ -33,8 +33,15 @@ import {
 } from './types';
 import { calculateStudentGrade } from './utils/conductLogic';
 import { INITIAL_STANDARD_BEHAVIORS } from './data/standardBehaviorsData';
+import { INITIAL_SAMPLE_STUDENTS, INITIAL_SAMPLE_LOGS, INITIAL_SAMPLE_ADVISORS } from './data/mockSampleData';
 import { DEFAULT_DORMITORIES, syncAllStudentsWithDormitories } from './utils/dormitoryLogic';
 import { recordRealOperation } from './utils/actualUsageTracker';
+import {
+  dedupeRequest,
+  getCachedCollection,
+  setCachedCollection,
+  isCacheFresh
+} from './utils/firestoreCache';
 import firebaseConfig from '../firebase-applet-config.json';
 
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApps()[0];
@@ -89,6 +96,141 @@ export function cleanForFirestore<T extends Record<string, any>>(data: T): Recor
     }
   }
   return cleaned;
+}
+
+const BEHAVIORS_CACHE_KEY = 'conduct_cached_behaviors';
+
+export interface QuotaExceededInfo {
+  quotaType: 'READ' | 'WRITE' | 'DELETE' | 'GENERAL';
+  operation: string;
+  rawMessage: string;
+  detectedAt: string;
+  upgradeUrl: string;
+  pricingUrl: string;
+}
+
+const FIRESTORE_UPGRADE_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore/databases/${firebaseConfig.firestoreDatabaseId || '(default)'}/data?openUpgradeDialog=true`;
+const FIRESTORE_PRICING_URL = 'https://firebase.google.com/pricing#cloud-firestore';
+
+const quotaExceededListeners = new Set<(info: QuotaExceededInfo) => void>();
+let latestQuotaExceededInfo: QuotaExceededInfo | null = null;
+
+export function isQuotaExceededError(err: unknown): boolean {
+  if (!err) return false;
+  if (typeof err === 'string') {
+    const msg = err.toLowerCase();
+    return (
+      msg.includes('resource-exhausted') ||
+      msg.includes('resource_exhausted') ||
+      msg.includes('quota limit exceeded') ||
+      msg.includes('quota exceeded') ||
+      msg.includes('exceeded your quota') ||
+      msg.includes('free daily read units') ||
+      msg.includes('free daily write units') ||
+      msg.includes('free daily delete units')
+    );
+  }
+  if (typeof err !== 'object') return false;
+  const e = err as { code?: string; message?: string };
+  const code = String(e.code || '').toLowerCase();
+  const msg = String(e.message || '').toLowerCase();
+  return (
+    code === 'resource-exhausted' ||
+    code === 'resource_exhausted' ||
+    msg.includes('resource-exhausted') ||
+    msg.includes('resource_exhausted') ||
+    msg.includes('quota limit exceeded') ||
+    msg.includes('quota exceeded') ||
+    msg.includes('exceeded your quota') ||
+    msg.includes('free daily read units') ||
+    msg.includes('free daily write units') ||
+    msg.includes('free daily delete units')
+  );
+}
+
+function detectQuotaType(
+  err: unknown,
+  fallbackType: QuotaExceededInfo['quotaType'] = 'GENERAL'
+): QuotaExceededInfo['quotaType'] {
+  const raw =
+    typeof err === 'string'
+      ? err
+      : (err as { message?: string })?.message || '';
+  const lower = raw.toLowerCase();
+  if (lower.includes('write')) return 'WRITE';
+  if (lower.includes('delete')) return 'DELETE';
+  if (lower.includes('read')) return 'READ';
+  return fallbackType;
+}
+
+export function notifyQuotaExceeded(
+  err: unknown,
+  operation: string = 'เชื่อมต่อฐานข้อมูล Cloud Firestore',
+  fallbackType: QuotaExceededInfo['quotaType'] = 'GENERAL'
+): boolean {
+  if (!isQuotaExceededError(err)) return false;
+
+  const rawMessage =
+    typeof err === 'string'
+      ? err
+      : (err as { message?: string })?.message || String(err);
+
+  const info: QuotaExceededInfo = {
+    quotaType: detectQuotaType(err, fallbackType),
+    operation,
+    rawMessage,
+    detectedAt: new Date().toISOString(),
+    upgradeUrl: FIRESTORE_UPGRADE_URL,
+    pricingUrl: FIRESTORE_PRICING_URL
+  };
+
+  latestQuotaExceededInfo = info;
+  quotaExceededListeners.forEach((listener) => {
+    try {
+      listener(info);
+    } catch (listenerErr) {
+      console.warn('quotaExceeded listener error:', listenerErr);
+    }
+  });
+  return true;
+}
+
+export function onQuotaExceeded(listener: (info: QuotaExceededInfo) => void): () => void {
+  quotaExceededListeners.add(listener);
+  return () => {
+    quotaExceededListeners.delete(listener);
+  };
+}
+
+export function getLatestQuotaExceededInfo(): QuotaExceededInfo | null {
+  return latestQuotaExceededInfo;
+}
+
+export function clearLatestQuotaExceededInfo(): void {
+  latestQuotaExceededInfo = null;
+}
+
+export function getLocalCachedBehaviors(): StandardConductBehavior[] {
+  try {
+    const cached = localStorage.getItem(BEHAVIORS_CACHE_KEY);
+    if (cached) {
+      const parsed = JSON.parse(cached);
+      if (Array.isArray(parsed)) {
+        return parsed;
+      }
+    }
+  } catch (e) {
+    console.warn('Error reading cached behaviors:', e);
+  }
+  return [];
+}
+
+export function setLocalCachedBehaviors(behaviors: StandardConductBehavior[]): void {
+  try {
+    localStorage.setItem(BEHAVIORS_CACHE_KEY, JSON.stringify(behaviors));
+  } catch (e) {
+    console.warn('Error saving cached behaviors:', e);
+  }
 }
 
 /**
@@ -229,6 +371,7 @@ export async function initDefaultAdminUser(): Promise<AppUser[]> {
     return users;
   } catch (err) {
     console.warn('initDefaultAdminUser error:', err);
+    notifyQuotaExceeded(err, 'ตรวจสอบบัญชีผู้ดูแลระบบเริ่มต้น', 'READ');
     const cached = getLocalCachedUsers();
     if (cached.length > 0) {
       return cached;
@@ -240,34 +383,47 @@ export async function initDefaultAdminUser(): Promise<AppUser[]> {
 /**
  * Fetch all system users with guaranteed fallback to cached storage
  */
-export async function fetchAppUsers(): Promise<AppUser[]> {
-  try {
-    const snap = await getDocs(collection(db, USERS_COLLECTION));
-    if (snap.empty) {
-      return await initDefaultAdminUser();
-    }
-    const users: AppUser[] = [];
-    snap.forEach(d => users.push(d.data() as AppUser));
-
-    // Preserve any locally saved users that may not have reached Firestore
-    const cached = getLocalCachedUsers();
-    for (const c of cached) {
-      if (!users.some(u => u.id === c.id || u.username?.toLowerCase() === c.username?.toLowerCase())) {
-        users.push(c);
+export async function fetchAppUsers(forceRefresh: boolean = false): Promise<AppUser[]> {
+  return dedupeRequest(`fetchAppUsers:${forceRefresh}`, async () => {
+    try {
+      if (!forceRefresh) {
+        const cachedEntry = await getCachedCollection<AppUser[]>('app_users');
+        if (cachedEntry && isCacheFresh(cachedEntry.cachedAt, 'app_users') && cachedEntry.data.length > 0) {
+          return cachedEntry.data;
+        }
       }
-    }
+      const snap = await getDocs(collection(db, USERS_COLLECTION));
+      recordRealOperation('READ', Math.max(snap.size, 1), USERS_COLLECTION, 'FETCH_APP_USERS', `โหลดบัญชีผู้ใช้งาน ${snap.size} บัญชี`);
+      if (snap.empty) {
+        const seeded = await initDefaultAdminUser();
+        await setCachedCollection('app_users', seeded);
+        return seeded;
+      }
+      const users: AppUser[] = [];
+      snap.forEach(d => users.push(d.data() as AppUser));
 
-    setLocalCachedUsers(users);
-    return users;
-  } catch (e) {
-    console.warn('fetchAppUsers error:', e);
-    // Never blow away cached users on Firestore error (e.g. quota-exceeded or offline)
-    const cached = getLocalCachedUsers();
-    if (cached.length > 0) {
-      return cached;
+      // Preserve any locally saved users that may not have reached Firestore
+      const cached = getLocalCachedUsers();
+      for (const c of cached) {
+        if (!users.some(u => u.id === c.id || u.username?.toLowerCase() === c.username?.toLowerCase())) {
+          users.push(c);
+        }
+      }
+
+      setLocalCachedUsers(users);
+      await setCachedCollection('app_users', users);
+      return users;
+    } catch (e) {
+      console.warn('fetchAppUsers error:', e);
+      notifyQuotaExceeded(e, 'โหลดข้อมูลบัญชีผู้ใช้งานระบบ', 'READ');
+      // Never blow away cached users on Firestore error (e.g. quota-exceeded or offline)
+      const cached = getLocalCachedUsers();
+      if (cached.length > 0) {
+        return cached;
+      }
+      return [...DEFAULT_INITIAL_USERS];
     }
-    return [...DEFAULT_INITIAL_USERS];
-  }
+  });
 }
 
 /**
@@ -301,6 +457,7 @@ export async function saveAppUser(user: AppUser): Promise<void> {
     recordRealOperation('WRITE', 1, USERS_COLLECTION, 'SAVE_APP_USER', `บันทึกผู้ใช้ ${user.username}`);
   } catch (firestoreErr: any) {
     console.warn('saveAppUser Firestore error (saved to local cache successfully):', firestoreErr);
+    notifyQuotaExceeded(firestoreErr, `บันทึกข้อมูลผู้ใช้งาน ${user.username}`, 'WRITE');
   }
 }
 
@@ -327,6 +484,7 @@ export async function deleteAppUser(userId: string): Promise<void> {
     recordRealOperation('DELETE', 1, USERS_COLLECTION, 'DELETE_APP_USER', `ลบผู้ใช้ ${userId}`);
   } catch (firestoreErr) {
     console.warn('deleteAppUser Firestore error (deleted from local cache successfully):', firestoreErr);
+    notifyQuotaExceeded(firestoreErr, `ลบบัญชีผู้ใช้งาน ${userId}`, 'DELETE');
   }
 }
 
@@ -394,16 +552,29 @@ export async function batchRevokeAllStudentAccessGrants(grantIds: string[]): Pro
 /**
  * Fetch all student access grants
  */
-export async function fetchStudentAccessGrants(): Promise<StudentAccessGrant[]> {
-  try {
-    const snap = await getDocs(collection(db, ACCESS_GRANTS_COLLECTION));
-    const list: StudentAccessGrant[] = [];
-    snap.forEach(d => list.push(d.data() as StudentAccessGrant));
-    return list.sort((a, b) => new Date(b.grantedAt).getTime() - new Date(a.grantedAt).getTime());
-  } catch (e) {
-    console.warn('fetchStudentAccessGrants error:', e);
-    return [];
-  }
+export async function fetchStudentAccessGrants(forceRefresh: boolean = false): Promise<StudentAccessGrant[]> {
+  return dedupeRequest(`fetchStudentAccessGrants:${forceRefresh}`, async () => {
+    try {
+      if (!forceRefresh) {
+        const cachedEntry = await getCachedCollection<StudentAccessGrant[]>('student_access_grants');
+        if (cachedEntry && isCacheFresh(cachedEntry.cachedAt, 'student_access_grants')) {
+          return cachedEntry.data;
+        }
+      }
+      const snap = await getDocs(collection(db, ACCESS_GRANTS_COLLECTION));
+      recordRealOperation('READ', Math.max(snap.size, 1), ACCESS_GRANTS_COLLECTION, 'FETCH_ACCESS_GRANTS', `โหลดสิทธิ์เข้าดูนักเรียน ${snap.size} รายการ`);
+      const list: StudentAccessGrant[] = [];
+      snap.forEach(d => list.push(d.data() as StudentAccessGrant));
+      const sorted = list.sort((a, b) => new Date(b.grantedAt).getTime() - new Date(a.grantedAt).getTime());
+      await setCachedCollection('student_access_grants', sorted);
+      return sorted;
+    } catch (e) {
+      console.warn('fetchStudentAccessGrants error:', e);
+      notifyQuotaExceeded(e, 'โหลดสิทธิ์การเข้าดูข้อมูลนักเรียน', 'READ');
+      const cachedEntry = await getCachedCollection<StudentAccessGrant[]>('student_access_grants');
+      return cachedEntry?.data || [];
+    }
+  });
 }
 
 /**
@@ -450,21 +621,26 @@ export async function recordConductLogTransaction(
   log: ConductLog,
   updatedStudent: Student
 ): Promise<void> {
-  const batch = writeBatch(db);
+  try {
+    const batch = writeBatch(db);
 
-  // 1. Add conduct log
-  const logDocRef = doc(collection(db, CONDUCT_LOGS_COLLECTION), log.id);
-  batch.set(logDocRef, cleanForFirestore(log));
+    // 1. Add conduct log
+    const logDocRef = doc(collection(db, CONDUCT_LOGS_COLLECTION), log.id);
+    batch.set(logDocRef, cleanForFirestore(log));
 
-  // 2. Update student doc
-  const studentDocRef = doc(db, STUDENTS_COLLECTION, updatedStudent.id);
-  batch.set(studentDocRef, cleanForFirestore({
-    ...updatedStudent,
-    updatedAt: new Date().toISOString()
-  }), { merge: true });
+    // 2. Update student doc
+    const studentDocRef = doc(db, STUDENTS_COLLECTION, updatedStudent.id);
+    batch.set(studentDocRef, cleanForFirestore({
+      ...updatedStudent,
+      updatedAt: new Date().toISOString()
+    }), { merge: true });
 
-  await batch.commit();
-  recordRealOperation('WRITE', 2, CONDUCT_LOGS_COLLECTION, 'RECORD_CONDUCT_LOG', `บันทึกคะแนน ${log.studentId} (${log.type === 'DEDUCT' ? 'หัก' : 'เพิ่ม'} ${log.points} คะแนน)`);
+    await batch.commit();
+    recordRealOperation('WRITE', 2, CONDUCT_LOGS_COLLECTION, 'RECORD_CONDUCT_LOG', `บันทึกคะแนน ${log.studentId} (${log.type === 'DEDUCT' ? 'หัก' : 'เพิ่ม'} ${log.points} คะแนน)`);
+  } catch (err) {
+    notifyQuotaExceeded(err, `บันทึกคะแนนความประพฤตินักเรียน ${log.studentId}`, 'WRITE');
+    throw err;
+  }
 }
 
 /**
@@ -625,6 +801,7 @@ export async function clearAllStudentPhotos(): Promise<{ clearedCount: number }>
     return { clearedCount };
   } catch (err) {
     console.error('clearAllStudentPhotos error:', err);
+    notifyQuotaExceeded(err, 'ล้างรูปภาพนักเรียนทั้งหมด', 'WRITE');
     return { clearedCount: 0 };
   }
 }
@@ -646,15 +823,153 @@ export async function deleteStudentConductLogs(studentId: string): Promise<void>
 }
 
 /**
- * Fetch all students
+ * Fetch all students (Smart Cache + Request Deduplication)
  */
-export async function fetchAllStudents(): Promise<Student[]> {
-  const snapshot = await getDocs(collection(db, STUDENTS_COLLECTION));
-  const students: Student[] = [];
-  snapshot.forEach(docSnap => {
-    students.push(docSnap.data() as Student);
+export async function fetchAllStudents(forceRefresh: boolean = false): Promise<Student[]> {
+  return dedupeRequest(`fetchAllStudents:${forceRefresh}`, async () => {
+    try {
+      if (!forceRefresh) {
+        const cachedEntry = await getCachedCollection<Student[]>('students');
+        if (cachedEntry && isCacheFresh(cachedEntry.cachedAt, 'students')) {
+          return cachedEntry.data;
+        }
+      }
+      const snapshot = await getDocs(collection(db, STUDENTS_COLLECTION));
+      const students: Student[] = [];
+      const seenIds = new Set<string>();
+      snapshot.forEach(docSnap => {
+        const studentData = docSnap.data() as Student;
+        if (studentData && studentData.id && !seenIds.has(studentData.id)) {
+          seenIds.add(studentData.id);
+          students.push(studentData);
+        }
+      });
+      recordRealOperation('READ', Math.max(snapshot.size, 1), STUDENTS_COLLECTION, 'FETCH_ALL_STUDENTS', `โหลดรายชื่อนักเรียน ${students.length} คน`);
+      await setCachedCollection('students', students);
+      return students;
+    } catch (err) {
+      if (notifyQuotaExceeded(err, 'โหลดรายชื่อนักเรียนทั้งหมด', 'READ')) {
+        const cachedEntry = await getCachedCollection<Student[]>('students');
+        if (cachedEntry && Array.isArray(cachedEntry.data)) {
+          return cachedEntry.data;
+        }
+      }
+      throw err;
+    }
   });
-  return students;
+}
+
+/**
+ * Fetch all conduct logs (Smart Cache + Request Deduplication)
+ */
+export async function fetchAllConductLogs(forceRefresh: boolean = false): Promise<ConductLog[]> {
+  return dedupeRequest(`fetchAllConductLogs:${forceRefresh}`, async () => {
+    try {
+      if (!forceRefresh) {
+        const cachedEntry = await getCachedCollection<ConductLog[]>('conduct_logs');
+        if (cachedEntry && isCacheFresh(cachedEntry.cachedAt, 'conduct_logs')) {
+          return cachedEntry.data;
+        }
+      }
+      const snapshot = await getDocs(collection(db, CONDUCT_LOGS_COLLECTION));
+      const logs: ConductLog[] = [];
+      const seenIds = new Set<string>();
+      snapshot.forEach(docSnap => {
+        const logData = docSnap.data() as ConductLog;
+        if (logData && logData.id && !seenIds.has(logData.id)) {
+          seenIds.add(logData.id);
+          logs.push(logData);
+        }
+      });
+      recordRealOperation('READ', Math.max(snapshot.size, 1), CONDUCT_LOGS_COLLECTION, 'FETCH_ALL_CONDUCT_LOGS', `โหลดประวัติคะแนน ${logs.length} รายการ`);
+      await setCachedCollection('conduct_logs', logs);
+      return logs;
+    } catch (err) {
+      if (notifyQuotaExceeded(err, 'โหลดประวัติบันทึกคะแนนความประพฤติ', 'READ')) {
+        const cachedEntry = await getCachedCollection<ConductLog[]>('conduct_logs');
+        if (cachedEntry && Array.isArray(cachedEntry.data)) {
+          return cachedEntry.data;
+        }
+      }
+      throw err;
+    }
+  });
+}
+
+/**
+ * Targeted single-student lookup for Login/Student Portal (reads ONLY 1 student + their own logs/grants)
+ * Prevents downloading the entire school database when a student checks their score.
+ */
+export async function lookupStudentForPortal(studentId: string): Promise<{
+  student: Student | null;
+  logs: ConductLog[];
+  grants: StudentAccessGrant[];
+}> {
+  const cleanId = studentId.trim();
+  if (!cleanId) return { student: null, logs: [], grants: [] };
+
+  return dedupeRequest(`lookupStudentForPortal:${cleanId.toLowerCase()}`, async () => {
+    try {
+      let student: Student | null = null;
+      let totalReads = 0;
+
+      // 1. Check local cache first if already hydrated
+      const cachedStudents = await getCachedCollection<Student[]>('students');
+      if (cachedStudents && isCacheFresh(cachedStudents.cachedAt, 'students')) {
+        const found = cachedStudents.data.find(
+          s => s && (s.id.trim() === cleanId || s.id.trim().toLowerCase() === cleanId.toLowerCase())
+        );
+        if (found) {
+          student = found;
+        }
+      }
+
+      // 2. Direct single-doc read if not found in fresh cache
+      if (!student) {
+        const directSnap = await getDoc(doc(db, STUDENTS_COLLECTION, cleanId));
+        totalReads += 1;
+        if (directSnap.exists()) {
+          student = directSnap.data() as Student;
+        } else {
+          const q = query(collection(db, STUDENTS_COLLECTION), where('id', '==', cleanId));
+          const qSnap = await getDocs(q);
+          totalReads += Math.max(qSnap.size, 1);
+          if (!qSnap.empty) {
+            student = qSnap.docs[0].data() as Student;
+          }
+        }
+      }
+
+      if (!student) {
+        if (totalReads > 0) {
+          recordRealOperation('READ', totalReads, STUDENTS_COLLECTION, 'PORTAL_STUDENT_LOOKUP_MISS', `ค้นหานักเรียนรหัส ${cleanId} (ไม่พบ)`);
+        }
+        return { student: null, logs: [], grants: [] };
+      }
+
+      // 3. Query only this student's conduct logs & grants
+      const [logsSnap, grantsSnap] = await Promise.all([
+        getDocs(query(collection(db, CONDUCT_LOGS_COLLECTION), where('studentId', '==', student.id))),
+        getDocs(query(collection(db, ACCESS_GRANTS_COLLECTION), where('studentId', '==', student.id)))
+      ]);
+
+      const logs: ConductLog[] = [];
+      logsSnap.forEach(d => logs.push(d.data() as ConductLog));
+      logs.sort((a, b) => new Date(b.recordedAt).getTime() - new Date(a.recordedAt).getTime());
+
+      const grants: StudentAccessGrant[] = [];
+      grantsSnap.forEach(d => grants.push(d.data() as StudentAccessGrant));
+      grants.sort((a, b) => new Date(b.grantedAt).getTime() - new Date(a.grantedAt).getTime());
+
+      totalReads += logsSnap.size + grantsSnap.size;
+      recordRealOperation('READ', Math.max(totalReads, 1), STUDENTS_COLLECTION, 'PORTAL_STUDENT_LOOKUP', `ตรวจสอบคะแนนนักเรียน ${student.id} (แบบเจาะจงรายคน)`);
+
+      return { student, logs, grants };
+    } catch (err) {
+      notifyQuotaExceeded(err, `ค้นหาข้อมูลคะแนนนักเรียนรหัส ${cleanId}`, 'READ');
+      throw err;
+    }
+  });
 }
 
 /**
@@ -671,6 +986,7 @@ export async function fetchStudentConductLogs(studentId: string): Promise<Conduc
   snapshot.forEach(docSnap => {
     logs.push(docSnap.data() as ConductLog);
   });
+  recordRealOperation('READ', Math.max(snapshot.size, 1), CONDUCT_LOGS_COLLECTION, 'FETCH_STUDENT_LOGS', `โหลดประวัตินักเรียน ${studentId} (${logs.length} รายการ)`);
   return logs;
 }
 
@@ -684,58 +1000,88 @@ export async function saveSystemSettings(settings: SystemSettings): Promise<void
     schoolName: settings.schoolNameTh || settings.schoolName || DEFAULT_SETTINGS.schoolNameTh
   });
   await setDoc(docRef, payload, { merge: true });
+  await setCachedCollection('settings_global_config', payload as SystemSettings);
+  try {
+    localStorage.setItem('conduct_cached_settings', JSON.stringify(payload));
+  } catch {}
+  recordRealOperation('WRITE', 1, SETTINGS_COLLECTION, 'SAVE_SETTINGS', 'บันทึกการตั้งค่าระบบ');
 }
 
 /**
- * Fetch System Settings
+ * Fetch System Settings (Smart Cache + Request Deduplication)
  */
-export async function fetchSystemSettings(): Promise<SystemSettings> {
-  try {
-    const docRef = doc(db, SETTINGS_COLLECTION, 'global_config');
-    const snap = await getDoc(docRef);
-    if (snap.exists()) {
-      const data = snap.data() as any;
-      return {
-        ...DEFAULT_SETTINGS,
-        ...data,
-        schoolNameTh: data.schoolNameTh || data.schoolName || DEFAULT_SETTINGS.schoolNameTh,
-        schoolNameEn: data.schoolNameEn || DEFAULT_SETTINGS.schoolNameEn,
-        appNameTh: data.appNameTh || DEFAULT_SETTINGS.appNameTh,
-        appNameEn: data.appNameEn || DEFAULT_SETTINGS.appNameEn,
-        logoUrl: data.logoUrl || ''
-      };
+export async function fetchSystemSettings(forceRefresh: boolean = false): Promise<SystemSettings> {
+  return dedupeRequest(`fetchSystemSettings:${forceRefresh}`, async () => {
+    try {
+      if (!forceRefresh) {
+        const cachedEntry = await getCachedCollection<SystemSettings>('settings_global_config');
+        if (cachedEntry && isCacheFresh(cachedEntry.cachedAt, 'settings_global_config')) {
+          return cachedEntry.data;
+        }
+      }
+      const docRef = doc(db, SETTINGS_COLLECTION, 'global_config');
+      const snap = await getDoc(docRef);
+      recordRealOperation('READ', 1, SETTINGS_COLLECTION, 'FETCH_SETTINGS', 'โหลดการตั้งค่าระบบ');
+      if (snap.exists()) {
+        const data = snap.data() as any;
+        const merged: SystemSettings = {
+          ...DEFAULT_SETTINGS,
+          ...data,
+          schoolNameTh: data.schoolNameTh || data.schoolName || DEFAULT_SETTINGS.schoolNameTh,
+          schoolNameEn: data.schoolNameEn || DEFAULT_SETTINGS.schoolNameEn,
+          appNameTh: data.appNameTh || DEFAULT_SETTINGS.appNameTh,
+          appNameEn: data.appNameEn || DEFAULT_SETTINGS.appNameEn,
+          logoUrl: data.logoUrl || ''
+        };
+        await setCachedCollection('settings_global_config', merged);
+        try { localStorage.setItem('conduct_cached_settings', JSON.stringify(merged)); } catch {}
+        return merged;
+      }
+    } catch (e) {
+      console.warn('fetchSystemSettings error:', e);
+      notifyQuotaExceeded(e, 'โหลดการตั้งค่าระบบ', 'READ');
     }
-  } catch (e) {
-    console.warn('fetchSystemSettings error:', e);
-  }
-  return DEFAULT_SETTINGS;
+    const cachedEntry = await getCachedCollection<SystemSettings>('settings_global_config');
+    return cachedEntry?.data || DEFAULT_SETTINGS;
+  });
 }
 
-import { INITIAL_SAMPLE_STUDENTS, INITIAL_SAMPLE_LOGS, INITIAL_SAMPLE_ADVISORS } from './data/mockSampleData';
-
 /**
- * Fetch all homeroom advisors from Firestore
+ * Fetch all homeroom advisors from Firestore (Smart Cache + Request Deduplication)
  */
-export async function fetchHomeroomAdvisors(academicYear?: number): Promise<HomeroomAdvisor[]> {
-  try {
-    const snap = await getDocs(collection(db, ADVISORS_COLLECTION));
-    if (snap.empty) {
-      return [];
+export async function fetchHomeroomAdvisors(academicYear?: number, forceRefresh: boolean = false): Promise<HomeroomAdvisor[]> {
+  return dedupeRequest(`fetchHomeroomAdvisors:${academicYear || 'ALL'}:${forceRefresh}`, async () => {
+    try {
+      let allList: HomeroomAdvisor[] | null = null;
+      if (!forceRefresh) {
+        const cachedEntry = await getCachedCollection<HomeroomAdvisor[]>('homeroom_advisors');
+        if (cachedEntry && isCacheFresh(cachedEntry.cachedAt, 'homeroom_advisors')) {
+          allList = cachedEntry.data;
+        }
+      }
+      if (!allList) {
+        const snap = await getDocs(collection(db, ADVISORS_COLLECTION));
+        recordRealOperation('READ', Math.max(snap.size, 1), ADVISORS_COLLECTION, 'FETCH_ADVISORS', `โหลดข้อมูลครูที่ปรึกษา ${snap.size} รายการ`);
+        allList = [];
+        snap.forEach(d => allList!.push(d.data() as HomeroomAdvisor));
+        await setCachedCollection('homeroom_advisors', allList);
+      }
+      let list = [...allList];
+      if (academicYear) {
+        list = list.filter(a => a.academicYear === academicYear);
+      }
+      return list.sort((a, b) => {
+        if (a.gradeLevel !== b.gradeLevel) return a.gradeLevel.localeCompare(b.gradeLevel);
+        if (a.room !== b.room) return a.room - b.room;
+        return (a.advisorOrder || 1) - (b.advisorOrder || 1);
+      });
+    } catch (e) {
+      console.warn('fetchHomeroomAdvisors error:', e);
+      notifyQuotaExceeded(e, 'โหลดข้อมูลครูที่ปรึกษา', 'READ');
+      const cachedEntry = await getCachedCollection<HomeroomAdvisor[]>('homeroom_advisors');
+      return cachedEntry?.data || [];
     }
-    let list: HomeroomAdvisor[] = [];
-    snap.forEach(d => list.push(d.data() as HomeroomAdvisor));
-    if (academicYear) {
-      list = list.filter(a => a.academicYear === academicYear);
-    }
-    return list.sort((a, b) => {
-      if (a.gradeLevel !== b.gradeLevel) return a.gradeLevel.localeCompare(b.gradeLevel);
-      if (a.room !== b.room) return a.room - b.room;
-      return (a.advisorOrder || 1) - (b.advisorOrder || 1);
-    });
-  } catch (e) {
-    console.warn('fetchHomeroomAdvisors error:', e);
-    return [];
-  }
+  });
 }
 
 /**
@@ -790,6 +1136,7 @@ export async function deleteAllHomeroomAdvisors(clearStudentAdvisorNames: boolea
     return { deletedAdvisors, clearedStudents };
   } catch (err) {
     console.error('deleteAllHomeroomAdvisors error:', err);
+    notifyQuotaExceeded(err, 'ลบข้อมูลครูที่ปรึกษาทั้งหมด', 'DELETE');
     return { deletedAdvisors: 0, clearedStudents: 0 };
   }
 }
@@ -866,7 +1213,11 @@ export async function syncClassroomAdvisorToStudents(
   advisorName: string
 ): Promise<number> {
   try {
-    const studentsSnap = await getDocs(collection(db, STUDENTS_COLLECTION));
+    // Scoped query by room instead of scanning all students in the school
+    const studentsSnap = await getDocs(
+      query(collection(db, STUDENTS_COLLECTION), where('room', '==', Number(room)))
+    );
+    recordRealOperation('READ', Math.max(studentsSnap.size, 1), STUDENTS_COLLECTION, 'SYNC_CLASSROOM_ADVISOR', `ตรวจสอบนักเรียนห้อง ${room} เพื่ออัปเดตครูที่ปรึกษา`);
     const matchingStudents: Student[] = [];
     
     studentsSnap.forEach(d => {
@@ -899,6 +1250,7 @@ export async function syncClassroomAdvisorToStudents(
     return updated;
   } catch (err) {
     console.error('syncClassroomAdvisorToStudents error:', err);
+    notifyQuotaExceeded(err, `อัปเดตครูที่ปรึกษาห้อง ${room}`, 'READ');
     return 0;
   }
 }
@@ -960,6 +1312,7 @@ export async function syncAllAdvisorsToStudents(
     return count;
   } catch (err) {
     console.error('syncAllAdvisorsToStudents error:', err);
+    notifyQuotaExceeded(err, 'ซิงค์รายชื่อครูที่ปรึกษาทั้งโรงเรียน', 'READ');
     return 0;
   }
 }
@@ -1221,61 +1574,116 @@ export async function clearAllConductData(): Promise<{
  * - คืนสถานะ hasNeverBeenDeducted = true
  * ทำให้เหมือนไม่เคยทำความผิด และไม่เคยเพิ่มความดี โดยจะถูกจัดอยู่ในเกณฑ์ "ปกติ" เสมอ
  */
-export async function auditAndReconcileClearedStudentsConduct(): Promise<{
+export async function auditAndReconcileClearedStudentsConduct(options?: {
+  studentIds?: string[];
+  silentOnQuota?: boolean;
+}): Promise<{
   inspectedStudentsCount: number;
   fixedStudentsCount: number;
   fixedStudentIds: string[];
 }> {
   try {
-    const studentSnap = await getDocs(collection(db, STUDENTS_COLLECTION));
-    const logSnap = await getDocs(collection(db, CONDUCT_LOGS_COLLECTION));
-
-    const logsByStudent = new Map<string, ConductLog[]>();
-    logSnap.docs.forEach(docSnap => {
-      const log = docSnap.data() as ConductLog;
-      if (log && log.studentId) {
-        const existing = logsByStudent.get(log.studentId) || [];
-        existing.push(log);
-        logsByStudent.set(log.studentId, existing);
-      }
-    });
-
+    const targetIds = options?.studentIds?.filter(Boolean);
     const studentsToUpdate: { ref: any; data: Partial<Student> }[] = [];
     const fixedStudentIds: string[] = [];
+    let inspectedStudentsCount = 0;
 
-    studentSnap.docs.forEach(docSnap => {
-      const student = docSnap.data() as Student;
-      if (!student || !student.id) return;
+    if (targetIds && targetIds.length > 0) {
+      // Targeted mode: only inspect the specified dirty student IDs instead of scanning entire collections
+      const idChunkSize = 30;
+      for (let i = 0; i < targetIds.length; i += idChunkSize) {
+        const chunkIds = targetIds.slice(i, i + idChunkSize);
+        const logSnap = await getDocs(
+          query(collection(db, CONDUCT_LOGS_COLLECTION), where('studentId', 'in', chunkIds))
+        );
+        const studentIdsWithLogs = new Set<string>();
+        logSnap.docs.forEach(d => {
+          const log = d.data() as ConductLog;
+          if (log?.studentId) studentIdsWithLogs.add(log.studentId);
+        });
 
-      const stLogs = logsByStudent.get(student.id) || [];
+        for (const studentId of chunkIds) {
+          inspectedStudentsCount++;
+          if (!studentIdsWithLogs.has(studentId)) {
+            const studentRef = doc(db, STUDENTS_COLLECTION, studentId);
+            const studentDoc = await getDoc(studentRef);
+            if (!studentDoc.exists()) continue;
+            const student = studentDoc.data() as Student;
+            const isPristine =
+              Number(student.currentScore) === 100 &&
+              Number(student.bankedPoints || 0) === 0 &&
+              Number(student.totalDeductionsCount || 0) === 0 &&
+              Number(student.totalDeductedPoints || 0) === 0 &&
+              Number(student.totalAddedPoints || 0) === 0 &&
+              student.hasNeverBeenDeducted === true;
 
-      // กรณีไม่มีประวัติคะแนนเลย (เช่น โดนลบประวัติและร่องรอยแล้ว หรือยังไม่เคยมีประวัติ)
-      if (stLogs.length === 0) {
-        const isPristine =
-          Number(student.currentScore) === 100 &&
-          Number(student.bankedPoints || 0) === 0 &&
-          Number(student.totalDeductionsCount || 0) === 0 &&
-          Number(student.totalDeductedPoints || 0) === 0 &&
-          Number(student.totalAddedPoints || 0) === 0 &&
-          student.hasNeverBeenDeducted === true;
-
-        if (!isPristine) {
-          studentsToUpdate.push({
-            ref: docSnap.ref,
-            data: {
-              currentScore: 100,
-              bankedPoints: 0,
-              totalDeductionsCount: 0,
-              totalDeductedPoints: 0,
-              totalAddedPoints: 0,
-              hasNeverBeenDeducted: true,
-              updatedAt: new Date().toISOString()
+            if (!isPristine) {
+              studentsToUpdate.push({
+                ref: studentRef,
+                data: {
+                  currentScore: 100,
+                  bankedPoints: 0,
+                  totalDeductionsCount: 0,
+                  totalDeductedPoints: 0,
+                  totalAddedPoints: 0,
+                  hasNeverBeenDeducted: true,
+                  updatedAt: new Date().toISOString()
+                }
+              });
+              fixedStudentIds.push(studentId);
             }
-          });
-          fixedStudentIds.push(student.id);
+          }
         }
       }
-    });
+    } else {
+      const studentSnap = await getDocs(collection(db, STUDENTS_COLLECTION));
+      const logSnap = await getDocs(collection(db, CONDUCT_LOGS_COLLECTION));
+      inspectedStudentsCount = studentSnap.docs.length;
+
+      const logsByStudent = new Map<string, ConductLog[]>();
+      logSnap.docs.forEach(docSnap => {
+        const log = docSnap.data() as ConductLog;
+        if (log && log.studentId) {
+          const existing = logsByStudent.get(log.studentId) || [];
+          existing.push(log);
+          logsByStudent.set(log.studentId, existing);
+        }
+      });
+
+      studentSnap.docs.forEach(docSnap => {
+        const student = docSnap.data() as Student;
+        if (!student || !student.id) return;
+
+        const stLogs = logsByStudent.get(student.id) || [];
+
+        // กรณีไม่มีประวัติคะแนนเลย (เช่น โดนลบประวัติและร่องรอยแล้ว หรือยังไม่เคยมีประวัติ)
+        if (stLogs.length === 0) {
+          const isPristine =
+            Number(student.currentScore) === 100 &&
+            Number(student.bankedPoints || 0) === 0 &&
+            Number(student.totalDeductionsCount || 0) === 0 &&
+            Number(student.totalDeductedPoints || 0) === 0 &&
+            Number(student.totalAddedPoints || 0) === 0 &&
+            student.hasNeverBeenDeducted === true;
+
+          if (!isPristine) {
+            studentsToUpdate.push({
+              ref: docSnap.ref,
+              data: {
+                currentScore: 100,
+                bankedPoints: 0,
+                totalDeductionsCount: 0,
+                totalDeductedPoints: 0,
+                totalAddedPoints: 0,
+                hasNeverBeenDeducted: true,
+                updatedAt: new Date().toISOString()
+              }
+            });
+            fixedStudentIds.push(student.id);
+          }
+        }
+      });
+    }
 
     // Batch update students who need resetting
     const chunkSize = 400;
@@ -1289,12 +1697,24 @@ export async function auditAndReconcileClearedStudentsConduct(): Promise<{
     }
 
     return {
-      inspectedStudentsCount: studentSnap.docs.length,
+      inspectedStudentsCount,
       fixedStudentsCount: studentsToUpdate.length,
       fixedStudentIds
     };
   } catch (err) {
-    console.error('auditAndReconcileClearedStudentsConduct error:', err);
+    if (isQuotaExceededError(err)) {
+      console.warn('Firestore quota exceeded during conduct reconciliation:', err);
+      notifyQuotaExceeded(err, 'ตรวจสอบความสอดคล้องคะแนนความประพฤติ', 'READ');
+      if (options?.silentOnQuota) {
+        return {
+          inspectedStudentsCount: 0,
+          fixedStudentsCount: 0,
+          fixedStudentIds: []
+        };
+      }
+      throw new Error('โควต้าการอ่านข้อมูล Firestore รายวันเต็มแล้ว กรุณารอรีเซ็ตในวันถัดไปหรืออัปเกรดแพ็กเกจ Firebase');
+    }
+    console.warn('auditAndReconcileClearedStudentsConduct warning:', err);
     throw err;
   }
 }
@@ -1303,17 +1723,13 @@ export async function auditAndReconcileClearedStudentsConduct(): Promise<{
  * Export Full Database Backup as JSON Object
  */
 export async function exportDatabaseBackup(): Promise<any> {
-  const students = await fetchAllStudents();
-  
-  const logSnap = await getDocs(collection(db, CONDUCT_LOGS_COLLECTION));
-  const logs: ConductLog[] = [];
-  logSnap.forEach(d => logs.push(d.data() as ConductLog));
-
-  const settings = await fetchSystemSettings();
-  const users = await fetchAppUsers();
-  const grants = await fetchStudentAccessGrants();
-  const advisors = await fetchHomeroomAdvisors();
-  const standardBehaviors = await fetchStandardBehaviors();
+  const students = await fetchAllStudents(true);
+  const logs = await fetchAllConductLogs(true);
+  const settings = await fetchSystemSettings(true);
+  const users = await fetchAppUsers(true);
+  const grants = await fetchStudentAccessGrants(true);
+  const advisors = await fetchHomeroomAdvisors(undefined, true);
+  const standardBehaviors = await fetchStandardBehaviors(true);
 
   return {
     version: '2.2',
@@ -1422,32 +1838,47 @@ export async function importDatabaseBackup(backup: any): Promise<{
 /**
  * Fetch all standard conduct behaviors from Firestore
  */
-export async function fetchStandardBehaviors(): Promise<StandardConductBehavior[]> {
-  try {
-    const snap = await getDocs(collection(db, STANDARD_BEHAVIORS_COLLECTION));
-    if (snap.empty) {
-      return [];
-    }
-    const items: StandardConductBehavior[] = [];
-    snap.forEach(d => {
-      const data = d.data() as StandardConductBehavior;
-      items.push({
-        ...data,
-        id: data.id || d.id
+export async function fetchStandardBehaviors(forceRefresh: boolean = false): Promise<StandardConductBehavior[]> {
+  return dedupeRequest(`fetchStandardBehaviors:${forceRefresh}`, async () => {
+    try {
+      if (!forceRefresh) {
+        const cachedEntry = await getCachedCollection<StandardConductBehavior[]>('standard_conduct_behaviors');
+        if (cachedEntry && isCacheFresh(cachedEntry.cachedAt, 'standard_conduct_behaviors')) {
+          return cachedEntry.data;
+        }
+      }
+      const snap = await getDocs(collection(db, STANDARD_BEHAVIORS_COLLECTION));
+      recordRealOperation('READ', Math.max(snap.size, 1), STANDARD_BEHAVIORS_COLLECTION, 'FETCH_STANDARD_BEHAVIORS', `โหลดเกณฑ์พฤติกรรมมาตรฐาน ${snap.size} หัวข้อ`);
+      if (snap.empty) {
+        setLocalCachedBehaviors([]);
+        await setCachedCollection('standard_conduct_behaviors', []);
+        return [];
+      }
+      const items: StandardConductBehavior[] = [];
+      snap.forEach(d => {
+        const data = d.data() as StandardConductBehavior;
+        items.push({
+          ...data,
+          id: data.id || d.id
+        });
       });
-    });
 
-    // Sort by type: DEDUCT first, then title (ชื่อพฤติกรรม ก-ฮ), then points
-    return items.sort((a, b) => {
-      if (a.type !== b.type) return a.type === 'DEDUCT' ? -1 : 1;
-      const titleCompare = (a.title || '').localeCompare(b.title || '', 'th');
-      if (titleCompare !== 0) return titleCompare;
-      return (a.points || 0) - (b.points || 0);
-    });
-  } catch (error) {
-    console.error('Error fetching standard behaviors from Firestore:', error);
-    return [];
-  }
+      // Sort by type: DEDUCT first, then title (ชื่อพฤติกรรม ก-ฮ), then points
+      const sorted = items.sort((a, b) => {
+        if (a.type !== b.type) return a.type === 'DEDUCT' ? -1 : 1;
+        const titleCompare = (a.title || '').localeCompare(b.title || '', 'th');
+        if (titleCompare !== 0) return titleCompare;
+        return (a.points || 0) - (b.points || 0);
+      });
+      setLocalCachedBehaviors(sorted);
+      await setCachedCollection('standard_conduct_behaviors', sorted);
+      return sorted;
+    } catch (error) {
+      console.warn('Unable to fetch standard behaviors from Firestore, using local cache:', error);
+      notifyQuotaExceeded(error, 'โหลดเกณฑ์พฤติกรรมมาตรฐาน', 'READ');
+      return getLocalCachedBehaviors();
+    }
+  });
 }
 
 /**
@@ -1509,32 +1940,46 @@ export async function clearSampleStandardBehaviors(): Promise<number> {
 }
 
 /**
- * ดึงข้อมูลหอพักทั้งหมด 1 - 6 จาก Firestore หรือใช้ค่าเริ่มต้นถ้ายังไม่มี
+ * ดึงข้อมูลหอพักทั้งหมด 1 - 6 จาก Firestore หรือใช้ค่าเริ่มต้นถ้ายังไม่มี (Smart Cache + Request Deduplication)
  */
-export async function fetchDormitories(): Promise<Dormitory[]> {
-  try {
-    const snap = await getDocs(collection(db, DORMITORIES_COLLECTION));
-    if (snap.empty) {
-      // Initialize with default 6 dormitories
-      await batchSaveDormitories(DEFAULT_DORMITORIES);
+export async function fetchDormitories(forceRefresh: boolean = false): Promise<Dormitory[]> {
+  return dedupeRequest(`fetchDormitories:${forceRefresh}`, async () => {
+    try {
+      if (!forceRefresh) {
+        const cachedEntry = await getCachedCollection<Dormitory[]>('dormitories');
+        if (cachedEntry && isCacheFresh(cachedEntry.cachedAt, 'dormitories') && cachedEntry.data.length > 0) {
+          return cachedEntry.data;
+        }
+      }
+      const snap = await getDocs(collection(db, DORMITORIES_COLLECTION));
+      recordRealOperation('READ', Math.max(snap.size, 1), DORMITORIES_COLLECTION, 'FETCH_DORMITORIES', `โหลดข้อมูลหอพัก ${snap.size} แห่ง`);
+      if (snap.empty) {
+        // Initialize with default 6 dormitories
+        await batchSaveDormitories(DEFAULT_DORMITORIES);
+        await setCachedCollection('dormitories', DEFAULT_DORMITORIES);
+        return DEFAULT_DORMITORIES;
+      }
+      const loaded = snap.docs.map(d => ({
+        ...d.data(),
+        id: d.id
+      })) as Dormitory[];
+      const sorted = loaded.sort((a, b) => a.dormNumber - b.dormNumber);
+      await setCachedCollection('dormitories', sorted);
+      try { localStorage.setItem('conduct_cached_dormitories', JSON.stringify(sorted)); } catch {}
+      return sorted;
+    } catch (error) {
+      console.warn('Error fetching dormitories from Firestore, using cache/defaults:', error);
+      notifyQuotaExceeded(error, 'โหลดข้อมูลหอพักนักเรียน', 'READ');
+      try {
+        const cached = localStorage.getItem('conduct_cached_dormitories');
+        if (cached) {
+          const parsed = JSON.parse(cached);
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        }
+      } catch {}
       return DEFAULT_DORMITORIES;
     }
-    const loaded = snap.docs.map(d => ({
-      ...d.data(),
-      id: d.id
-    })) as Dormitory[];
-    return loaded.sort((a, b) => a.dormNumber - b.dormNumber);
-  } catch (error) {
-    console.warn('Error fetching dormitories from Firestore, using cache/defaults:', error);
-    try {
-      const cached = localStorage.getItem('conduct_cached_dormitories');
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch {}
-    return DEFAULT_DORMITORIES;
-  }
+  });
 }
 
 /**
@@ -1743,9 +2188,9 @@ export function getFirestoreConfigInfo() {
     storageBucket: firebaseConfig.storageBucket,
     appId: firebaseConfig.appId,
     mode: 'Multi-Region Cloud Firestore',
-    syncMode: 'Real-time Listeners (Active)',
+    syncMode: 'Smart Cache + On-Demand Sync (Quota Saver)',
     transport: 'Auto-detect Long Polling & WebChannel (iFrame Safe)',
-    cache: 'Persistent Multi-Tab Local Storage (IndexedDB)'
+    cache: 'Persistent Multi-Tab Local Storage (IndexedDB + TTL)'
   };
 }
 
@@ -1757,25 +2202,30 @@ export async function testFirestoreConnection(): Promise<{
   connected: boolean;
   latencyMs: number;
   error?: string;
+  isQuotaExceeded?: boolean;
   timestamp: string;
 }> {
   const startTime = performance.now();
   try {
     // Attempt direct server read to confirm active cloud link (bypassing local cache)
     await getDocFromServer(doc(db, SETTINGS_COLLECTION, 'global_config'));
+    recordRealOperation('READ', 1, SETTINGS_COLLECTION, 'CONNECTION_PING', 'ทดสอบการเชื่อมต่อเซิร์ฟเวอร์ Firestore');
     const latencyMs = Math.max(1, Math.round(performance.now() - startTime));
     return {
       connected: true,
       latencyMs,
+      isQuotaExceeded: false,
       timestamp: new Date().toISOString()
     };
   } catch (error: any) {
     const latencyMs = Math.round(performance.now() - startTime);
     const msg = error?.message || String(error);
+    const quotaHit = notifyQuotaExceeded(error, 'ทดสอบการเชื่อมต่อ Cloud Firestore (Ping)', 'READ');
     return {
       connected: false,
       latencyMs,
       error: msg,
+      isQuotaExceeded: quotaHit,
       timestamp: new Date().toISOString()
     };
   }

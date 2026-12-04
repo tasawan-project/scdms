@@ -8,7 +8,7 @@ import {
   StandardConductBehavior,
   StudentAccessGrant
 } from '../types';
-import { testFirestoreConnection, getFirestoreConfigInfo } from '../firebase';
+import { testFirestoreConnection, getFirestoreConfigInfo, isQuotaExceededError } from '../firebase';
 import { formatThaiDate } from '../utils/thaiDate';
 import { AdminPasswordConfirmModal } from './AdminPasswordConfirmModal';
 import { ConductResetManager } from './ConductResetManager';
@@ -49,6 +49,10 @@ interface DatabaseSettingsProps {
   standardBehaviors?: StandardConductBehavior[];
   accessGrants?: StudentAccessGrant[];
   currentAcademicYear?: number;
+  isSyncingCloud?: boolean;
+  lastSyncedAt?: number | null;
+  onManualSync?: () => Promise<{ synced: boolean; reason?: string }>;
+  onOpenQuotaModal?: () => void;
   onClose?: () => void;
   onExportBackup?: () => Promise<any>;
   onImportBackup?: (data: any) => Promise<void>;
@@ -72,6 +76,10 @@ export const DatabaseSettings: React.FC<DatabaseSettingsProps> = ({
   standardBehaviors = [],
   accessGrants = [],
   currentAcademicYear,
+  isSyncingCloud = false,
+  lastSyncedAt = null,
+  onManualSync,
+  onOpenQuotaModal,
   onClose,
   onExportBackup,
   onImportBackup,
@@ -93,6 +101,7 @@ export const DatabaseSettings: React.FC<DatabaseSettingsProps> = ({
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
   const [lastCheckedTime, setLastCheckedTime] = useState<Date | null>(null);
   const [connectionError, setConnectionError] = useState<string | null>(null);
+  const [connectionIsQuotaExceeded, setConnectionIsQuotaExceeded] = useState<boolean>(false);
   const [isTestingConnection, setIsTestingConnection] = useState(false);
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [showTechDetails, setShowTechDetails] = useState(false);
@@ -107,16 +116,19 @@ export const DatabaseSettings: React.FC<DatabaseSettingsProps> = ({
       const res = await testFirestoreConnection();
       if (res.connected) {
         setConnectionState('connected');
+        setConnectionIsQuotaExceeded(false);
         setLatencyMs(res.latencyMs);
         setLastCheckedTime(new Date());
       } else {
         setConnectionState('error');
+        setConnectionIsQuotaExceeded(Boolean(res.isQuotaExceeded));
         setConnectionError(res.error || 'ไม่สามารถติดต่อเซิร์ฟเวอร์ Cloud Firestore ได้');
         setLatencyMs(res.latencyMs);
         setLastCheckedTime(new Date());
       }
     } catch (err: any) {
       setConnectionState('error');
+      setConnectionIsQuotaExceeded(isQuotaExceededError(err));
       setConnectionError(err?.message || 'เกิดข้อผิดพลาดในการตรวจสอบ');
       setLastCheckedTime(new Date());
     } finally {
@@ -402,7 +414,9 @@ export const DatabaseSettings: React.FC<DatabaseSettingsProps> = ({
                 ) : connectionState === 'error' ? (
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-50 text-rose-800 border border-rose-200">
                     <WifiOff className="w-3 h-3 text-rose-600" />
-                    ไม่สามารถเชื่อมต่อได้ (ออฟไลน์)
+                    {connectionIsQuotaExceeded
+                      ? 'ออฟไลน์ (โควต้า Firestore รายวันเต็ม)'
+                      : 'ไม่สามารถเชื่อมต่อได้ (ออฟไลน์)'}
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
@@ -412,12 +426,30 @@ export const DatabaseSettings: React.FC<DatabaseSettingsProps> = ({
                 )}
               </div>
               <p className="text-xs text-slate-500 mt-1">
-                ระบบเชื่อมโยงและซิงค์ข้อมูลกับ Google Cloud Firestore แบบเรียลไทม์พร้อมแคชข้อมูลในเครื่อง
+                ระบบใช้โหมดประหยัดโควต้า Read (Smart IndexedDB Cache + On-Demand Sync) เพื่อป้องกันยอด Read พุ่งเต็มโควต้าฟรี
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
+            {onManualSync && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await onManualSync();
+                  if (res.synced) {
+                    setDbStatusMsg({ type: 'success', text: 'ซิงค์ข้อมูลล่าสุดจาก Cloud Firestore เรียบร้อยแล้ว' });
+                  } else if (res.reason) {
+                    setDbStatusMsg({ type: 'error', text: res.reason });
+                  }
+                }}
+                disabled={isSyncingCloud}
+                className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl shadow-2xs flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isSyncingCloud ? 'animate-spin' : ''}`} />
+                <span>{isSyncingCloud ? 'กำลังซิงค์ข้อมูล...' : 'ซิงค์ข้อมูลล่าสุดจาก Cloud'}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={runConnectionTest}
@@ -432,14 +464,31 @@ export const DatabaseSettings: React.FC<DatabaseSettingsProps> = ({
 
         {/* Error Notification if any */}
         {connectionState === 'error' && connectionError && (
-          <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium space-y-1.5">
-            <div className="flex items-center gap-2 font-bold text-rose-900">
-              <AlertCircle className="w-4 h-4 text-rose-600 flex-shrink-0" />
-              <span>พบปัญหาการเชื่อมต่อเซิร์ฟเวอร์ Firestore</span>
+          <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium space-y-2">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-bold text-rose-900">
+                <AlertCircle className="w-4 h-4 text-rose-600 flex-shrink-0" />
+                <span>
+                  {connectionIsQuotaExceeded
+                    ? 'สาเหตุที่ระบบออฟไลน์: โควต้า Firestore รายวันเต็มแล้ว (Quota Exceeded)'
+                    : 'พบปัญหาการเชื่อมต่อเซิร์ฟเวอร์ Firestore'}
+                </span>
+              </div>
+              {connectionIsQuotaExceeded && onOpenQuotaModal && (
+                <button
+                  type="button"
+                  onClick={onOpenQuotaModal}
+                  className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[11px] font-bold cursor-pointer self-start sm:self-auto"
+                >
+                  เปิดดูรายละเอียดสาเหตุ & วิธีแก้ไข
+                </button>
+              )}
             </div>
-            <p className="text-rose-700 pl-6">{connectionError}</p>
+            <p className="text-rose-700 pl-6 break-words">{connectionError}</p>
             <p className="text-[11px] text-rose-600 pl-6">
-              หมายเหตุ: หากเบราว์เซอร์อยู่ในโหมดออฟไลน์ ระบบจะใช้ข้อมูลที่บันทึกไว้ในแคชบนเครื่อง (IndexedDB) เพื่อให้ระบบทำงานต่อไปได้ชั่วคราว
+              {connectionIsQuotaExceeded
+                ? 'หมายเหตุ: ข้อมูลทั้งหมดปลอดภัยบน Cloud และระบบกำลังทำงานต่อด้วยแคชในเครื่อง (IndexedDB) โควต้าฟรีจะรีเซ็ตอัตโนมัติในวันถัดไป'
+                : 'หมายเหตุ: หากเบราว์เซอร์อยู่ในโหมดออฟไลน์ ระบบจะใช้ข้อมูลที่บันทึกไว้ในแคชบนเครื่อง (IndexedDB) เพื่อให้ระบบทำงานต่อไปได้ชั่วคราว'}
             </p>
           </div>
         )}
@@ -456,7 +505,15 @@ export const DatabaseSettings: React.FC<DatabaseSettingsProps> = ({
               <span className={`w-2 h-2 rounded-full ${connectionState === 'connected' ? 'bg-emerald-500' : connectionState === 'error' ? 'bg-rose-500' : 'bg-amber-400 animate-pulse'}`}></span>
             </div>
             <div className="text-base font-black text-slate-900 flex items-baseline gap-2">
-              <span>{connectionState === 'connected' ? 'ออนไลน์สมบูรณ์' : connectionState === 'error' ? 'ออฟไลน์' : 'กำลังเชื่อมต่อ'}</span>
+              <span>
+                {connectionState === 'connected'
+                  ? 'ออนไลน์สมบูรณ์'
+                  : connectionState === 'error'
+                  ? connectionIsQuotaExceeded
+                    ? 'ออฟไลน์ (โควต้าเต็ม)'
+                    : 'ออฟไลน์'
+                  : 'กำลังเชื่อมต่อ'}
+              </span>
               {latencyMs !== null && (
                 <span className="text-xs font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200/60">
                   {latencyMs} ms
@@ -554,8 +611,8 @@ export const DatabaseSettings: React.FC<DatabaseSettingsProps> = ({
               <Layers className="w-4 h-4 text-indigo-600" />
               สรุปจำนวนข้อมูลที่บันทึกในฐานข้อมูลคลาวด์ปัจจุบัน
             </span>
-            <span className="text-[11px] text-slate-500 font-medium">
-              Real-time Sync Active (อัตราการอัปเดตอัตโนมัติ)
+            <span className="text-[11px] text-emerald-700 font-semibold">
+              Smart Cache + On-Demand Sync (ซิงค์ล่าสุด: {lastSyncedAt ? formatThaiDate(new Date(lastSyncedAt), 'time') : 'แคชในเครื่อง'})
             </span>
           </div>
 
@@ -623,6 +680,24 @@ export const DatabaseSettings: React.FC<DatabaseSettingsProps> = ({
               </div>
             </div>
           )}
+        </div>
+        {/* Read Quota Optimization Guide */}
+        <div className="p-4 rounded-2xl bg-emerald-50/70 border border-emerald-200/90 space-y-2.5">
+          <div className="flex items-center gap-2 text-xs font-bold text-emerald-950">
+            <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>มาตรการลดยอด Read อัตโนมัติ (โดยไม่กระทบข้อมูลในฐานข้อมูล)</span>
+          </div>
+          <ul className="text-xs text-emerald-900/90 space-y-1.5 pl-5 list-disc leading-relaxed">
+            <li>
+              <strong>ป้องกัน Loop ดึงข้อมูลซ้ำ:</strong> ใช้ Request Deduplication + Cooldown Lock และยกเลิกการตรวจสอบแก้ไขข้อมูลอัตโนมัติทุกครั้งที่เปิดหน้าเว็บ
+            </li>
+            <li>
+              <strong>ยกเลิก Real-time Listener (onSnapshot) แบบเหมาทั้ง Collection:</strong> เปลี่ยนเป็น Smart IndexedDB Cache (TTL 15–30 นาที) และใช้ Targeted Query ดึงเฉพาะข้อมูลนักเรียนรายบุคคลเมื่อตรวจสอบคะแนนหน้าแรก
+            </li>
+            <li>
+              <strong>ข้อควรระวังเมื่อเปิด Firebase / Google Cloud Console:</strong> การเปิดหน้าจัดการข้อมูล Firestore ในเว็บ Console ทิ้งไว้หรือกดรีเฟรชรายการเอกสารจะนับเป็นยอด Read ตามจำนวนเอกสารที่แสดง ควรปิดแท็บ Console เมื่อไม่ได้ใช้งานและตรวจสอบจำนวนข้อมูลจากหน้านี้แทน (0 Read)
+            </li>
+          </ul>
         </div>
       </div>
 

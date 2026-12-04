@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Student, ConductLog, ConductType, StandardConductBehavior } from '../types';
 import { calculateDeduction, calculateAddition, calculateStudentGrade } from '../utils/conductLogic';
 import { formatThaiDate } from '../utils/thaiDate';
-import { fetchStandardBehaviors, saveStandardBehavior } from '../firebase';
+import { fetchStandardBehaviors, saveStandardBehavior, getLocalCachedBehaviors } from '../firebase';
 import { StudentAvatar } from './StudentAvatar';
 import { ThaiDatePicker } from './ThaiDatePicker';
 import confetti from 'canvas-confetti';
@@ -102,9 +102,14 @@ export const ConductActionModal: React.FC<ConductActionModalProps> = ({
     }
   }, [propBehaviors]);
 
-  // Load standard behaviors from database on mount if not provided
+  // Load standard behaviors from local cache first or database on mount if not provided
   useEffect(() => {
     if (!propBehaviors) {
+      const localCached = getLocalCachedBehaviors();
+      if (localCached.length > 0) {
+        setDbBehaviors(localCached);
+        return;
+      }
       let isMounted = true;
       setIsLoadingBehaviors(true);
       fetchStandardBehaviors()
@@ -114,7 +119,7 @@ export const ConductActionModal: React.FC<ConductActionModalProps> = ({
           }
         })
         .catch(err => {
-          console.error('Error fetching standard behaviors in modal:', err);
+          console.warn('Unable to fetch standard behaviors in modal:', err);
         })
         .finally(() => {
           if (isMounted) setIsLoadingBehaviors(false);

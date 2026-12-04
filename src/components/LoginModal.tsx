@@ -58,6 +58,11 @@ export interface LoginModalProps {
   onLoginStaff?: (user: AppUser) => void;
   onStaffLogin?: (user: AppUser) => void;
   onStudentAuthorizedView: (student: Student, grant: StudentAccessGrant) => void;
+  onLookupStudentById?: (studentId: string) => Promise<{
+    student: Student | null;
+    logs: ConductLog[];
+    grants: StudentAccessGrant[];
+  }>;
   onRequestGrant?: (studentId: string) => void;
 }
 
@@ -76,6 +81,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   onLoginStaff,
   onStaffLogin,
   onStudentAuthorizedView,
+  onLookupStudentById,
   onRequestGrant
 }) => {
   const [tab, setTab] = useState<'STAFF' | 'STUDENT'>('STAFF');
@@ -89,6 +95,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 
   // Student Score Verification Form state
   const [studentIdInput, setStudentIdInput] = useState('');
+  const [isCheckingStudent, setIsCheckingStudent] = useState(false);
+  const [lookedUpLogs, setLookedUpLogs] = useState<ConductLog[]>([]);
   const [studentCheckResult, setStudentCheckResult] = useState<{
     status: 'IDLE' | 'FOUND' | 'NOT_FOUND';
     student?: Student;
@@ -200,21 +208,41 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     }, 300);
   };
 
-  // Handle Student Score Check on the Login Screen
-  const handleCheckStudentAccess = (e: React.FormEvent) => {
+  // Handle Student Score Check on the Login Screen (uses targeted query if full list isn't loaded)
+  const handleCheckStudentAccess = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanId = studentIdInput.trim();
-    if (!cleanId) return;
+    if (!cleanId || isCheckingStudent) return;
 
     const studentList = students || [];
     const grantList = accessGrants || [];
 
-    // Find student by ID (exact match or case-insensitive)
-    const student = studentList.find(
+    // 1. Check in-memory list first if already hydrated
+    let student = studentList.find(
       s => s && (s.id.trim() === cleanId || s.id.trim().toLowerCase() === cleanId.toLowerCase())
     );
+    let matchedGrants = grantList;
+    let specificLogs: ConductLog[] = [];
+
+    // 2. Targeted single-student query from Firestore (saves thousands of Reads on login screen!)
+    if (!student && onLookupStudentById) {
+      setIsCheckingStudent(true);
+      try {
+        const res = await onLookupStudentById(cleanId);
+        if (res.student) {
+          student = res.student;
+          specificLogs = res.logs || [];
+          matchedGrants = res.grants || [];
+        }
+      } catch (err) {
+        console.warn('Targeted student lookup error:', err);
+      } finally {
+        setIsCheckingStudent(false);
+      }
+    }
 
     if (!student) {
+      setLookedUpLogs([]);
       setStudentCheckResult({
         status: 'NOT_FOUND',
         message: `ไม่พบข้อมูลนักเรียนรหัส "${cleanId}" ในระบบ กรุณาตรวจสอบรหัสประจำตัวใหม่อีกครั้ง`
@@ -222,9 +250,11 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       return;
     }
 
+    setLookedUpLogs(specificLogs);
+
     // Find active grant if any
-    const activeGrant = grantList.find(
-      g => g && g.studentId === student.id && g.isActive !== false
+    const activeGrant = matchedGrants.find(
+      g => g && g.studentId === student!.id && g.isActive !== false
     );
 
     const schoolWideGrant: StudentAccessGrant = {
@@ -257,6 +287,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 
   const handleResetStudentCheck = () => {
     setStudentCheckResult({ status: 'IDLE' });
+    setLookedUpLogs([]);
     setStudentIdInput('');
     setLogFilterTab('ALL');
     setExpandedLogIds(new Set());
@@ -294,10 +325,11 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   // Student conduct logs
   const studentLogs = useMemo(() => {
     if (!checkedStudent) return [];
-    return conductLogs
+    const sourceLogs = lookedUpLogs.length > 0 ? lookedUpLogs : conductLogs;
+    return sourceLogs
       .filter(l => l.studentId === checkedStudent.id)
       .sort((a, b) => new Date(b.recordedAt).getTime() - new Date(a.recordedAt).getTime());
-  }, [conductLogs, checkedStudent]);
+  }, [conductLogs, lookedUpLogs, checkedStudent]);
 
   // Filtered logs by tab
   const filteredLogs = useMemo(() => {
@@ -526,10 +558,11 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   <button
                     type="submit"
                     id="student-score-check-submit-btn"
-                    className="py-2.5 px-5 bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white font-bold rounded-xl shadow-xs flex items-center gap-1.5 text-sm transition-colors cursor-pointer shrink-0"
+                    disabled={isCheckingStudent}
+                    className="py-2.5 px-5 bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white font-bold rounded-xl shadow-xs flex items-center gap-1.5 text-sm transition-colors cursor-pointer shrink-0 disabled:opacity-60"
                   >
                     <Search className="w-4 h-4" />
-                    <span>ตรวจสอบ</span>
+                    <span>{isCheckingStudent ? 'กำลังค้นหา...' : 'ตรวจสอบ'}</span>
                   </button>
                 </div>
               </form>

@@ -67,9 +67,9 @@ export const EditConductLogModal: React.FC<EditConductLogModalProps> = ({
 
   const [isSaving, setIsSaving] = useState<boolean>(false);
 
-  // Sync prop behaviors or fetch if empty
+  // Sync prop behaviors or fetch only if propBehaviors is not provided
   useEffect(() => {
-    if (propBehaviors && propBehaviors.length > 0) {
+    if (propBehaviors !== undefined) {
       setDbBehaviors(propBehaviors);
     } else {
       let isMounted = true;
@@ -80,7 +80,7 @@ export const EditConductLogModal: React.FC<EditConductLogModalProps> = ({
           }
         })
         .catch(err => {
-          console.error('Error fetching standard behaviors in EditConductLogModal:', err);
+          console.warn('Unable to fetch standard behaviors in EditConductLogModal:', err);
         });
       return () => {
         isMounted = false;

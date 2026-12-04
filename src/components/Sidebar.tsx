@@ -50,6 +50,9 @@ interface SidebarProps {
   onCloseMobile: () => void;
   onLogout: () => void;
   onOpenChangePassword?: () => void;
+  isSyncingCloud?: boolean;
+  lastSyncedAt?: number | null;
+  onManualSync?: () => Promise<{ synced: boolean; reason?: string }>;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -65,13 +68,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
   mobileOpen,
   onCloseMobile,
   onLogout,
-  onOpenChangePassword
+  onOpenChangePassword,
+  isSyncingCloud = false,
+  lastSyncedAt = null,
+  onManualSync
 }) => {
   // Collapsible sub-menus: default to open as per standard admin dashboards
   const [reportsOpen, setReportsOpen] = useState<boolean>(true);
   const [dormMgmtOpen, setDormMgmtOpen] = useState<boolean>(true);
   const [studentMgmtOpen, setStudentMgmtOpen] = useState<boolean>(true);
   const [settingsMgmtOpen, setSettingsMgmtOpen] = useState<boolean>(true);
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
 
   const schoolNameDisplay =
     systemSettings?.schoolNameTh || systemSettings?.schoolName || 'โรงเรียนจุฬาภรณราชวิทยาลัย ชลบุรี';
@@ -173,6 +180,41 @@ export const Sidebar: React.FC<SidebarProps> = ({
             ภาคเรียนที่ {currentTerm}
           </span>
         </div>
+
+        {/* Smart Cache & On-Demand Sync Control */}
+        {onManualSync && (
+          <div className="mt-2 space-y-1">
+            <button
+              type="button"
+              disabled={isSyncingCloud}
+              onClick={async () => {
+                setSyncNotice(null);
+                const res = await onManualSync();
+                if (!res.synced && res.reason) {
+                  setSyncNotice(res.reason);
+                  setTimeout(() => setSyncNotice(null), 3000);
+                }
+              }}
+              className="w-full flex items-center justify-between px-2.5 py-1.5 bg-slate-50 hover:bg-slate-100 border border-slate-200/80 rounded-xl text-[11px] font-semibold text-slate-600 transition-colors cursor-pointer disabled:opacity-60"
+              title="ดึงข้อมูลล่าสุดจากฐานข้อมูล Cloud Firestore (มีโหมดแคชอัจฉริยะช่วยประหยัดโควต้า Read)"
+            >
+              <span className="flex items-center gap-1.5">
+                <RefreshCw className={`w-3 h-3 text-indigo-600 ${isSyncingCloud ? 'animate-spin' : ''}`} />
+                <span>{isSyncingCloud ? 'กำลังซิงค์ข้อมูล...' : 'ซิงค์ข้อมูลจาก Cloud'}</span>
+              </span>
+              <span className="text-[10px] text-slate-400 font-mono">
+                {lastSyncedAt
+                  ? new Date(lastSyncedAt).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })
+                  : 'แคช'}
+              </span>
+            </button>
+            {syncNotice && (
+              <p className="text-[10px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1 leading-tight">
+                {syncNotice}
+              </p>
+            )}
+          </div>
+        )}
       </div>
 
       {/* 2. NAVIGATION MENU LIST */}

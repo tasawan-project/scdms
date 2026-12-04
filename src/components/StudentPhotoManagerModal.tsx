@@ -366,7 +366,7 @@ export const StudentPhotoManagerModal: React.FC<StudentPhotoManagerModalProps> =
               target="_blank"
               rel="noopener noreferrer"
               className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold border border-white/20 transition-colors shadow-2xs"
-              title="เปิดหน้าจัดการฐานข้อมูล Firebase Firestore Console"
+              title="เปิดหน้าจัดการฐานข้อมูล Firebase Firestore Console (ควรปิดแท็บเมื่อไม่ได้ใช้งานเพื่อประหยัดยอด Read)"
             >
               <Database className="w-3.5 h-3.5 text-amber-300" />
               <span>ไปยัง Firebase Console</span>
@@ -434,7 +434,7 @@ export const StudentPhotoManagerModal: React.FC<StudentPhotoManagerModalProps> =
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 hover:text-indigo-900 border border-indigo-200 text-[11px] font-bold transition-colors cursor-pointer"
-              title="เปิดฐานข้อมูล Firestore ในแท็บใหม่"
+              title="เปิดฐานข้อมูล Firestore ในแท็บใหม่ (การเปิดค้างไว้หรือรีเฟรชรายการเอกสารจะนับเป็นยอด Read)"
             >
               <Database className="w-3 h-3 text-amber-600" />
               <span>Cloud Firestore</span>
@@ -878,6 +878,7 @@ export const StudentPhotoManagerModal: React.FC<StudentPhotoManagerModalProps> =
               target="_blank"
               rel="noopener noreferrer"
               className="text-indigo-600 hover:text-indigo-800 font-bold hover:underline inline-flex items-center gap-1"
+              title="เปิด Firebase Console (ควรปิดแท็บเมื่อไม่ได้ใช้งานเพื่อไม่ให้เสียยอด Read)"
             >
               <span>Firebase Firestore</span>
               <ExternalLink className="w-3 h-3" />

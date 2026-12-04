@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Student,
   ConductLog,
@@ -67,18 +67,29 @@ import {
   clearAllStudentDormitoriesInDb,
   assignStudentDormitoryInDb,
   batchAssignStudentsDormitoryInDb,
-  DORMITORIES_COLLECTION,
-  STUDENTS_COLLECTION,
-  CONDUCT_LOGS_COLLECTION,
-  USERS_COLLECTION,
-  ACCESS_GRANTS_COLLECTION,
-  ADVISORS_COLLECTION,
-  STANDARD_BEHAVIORS_COLLECTION,
+  fetchAllStudents,
+  fetchAllConductLogs,
+  lookupStudentForPortal,
   DEFAULT_SETTINGS,
-  DEFAULT_INITIAL_USERS
+  DEFAULT_INITIAL_USERS,
+  DEFAULT_ADMIN_USER,
+  isQuotaExceededError,
+  notifyQuotaExceeded,
+  onQuotaExceeded,
+  getLatestQuotaExceededInfo,
+  clearLatestQuotaExceededInfo,
+  testFirestoreConnection,
+  QuotaExceededInfo,
+  getLocalCachedBehaviors,
+  setLocalCachedBehaviors
 } from './firebase';
-import { collection, onSnapshot } from 'firebase/firestore';
-import { INITIAL_SAMPLE_STUDENTS, INITIAL_SAMPLE_LOGS, INITIAL_SAMPLE_ADVISORS } from './data/mockSampleData';
+import {
+  setCachedCollection,
+  getLastCloudSyncTime,
+  setLastCloudSyncTime,
+  MANUAL_SYNC_COOLDOWN_MS,
+  clearAllSmartCache
+} from './utils/firestoreCache';
 import { Navbar } from './components/Navbar';
 import { Sidebar } from './components/Sidebar';
 import { HomeLandingView } from './components/HomeLandingView';
@@ -120,6 +131,7 @@ import { EditStudentModal } from './components/EditStudentModal';
 import { DormitoryManagementView } from './components/DormitoryManagementView';
 import { DormitoryStudentsView } from './components/DormitoryStudentsView';
 import { DEFAULT_DORMITORIES } from './utils/dormitoryLogic';
+import { QuotaExceededModal } from './components/QuotaExceededModal';
 import { Loader2, ShieldAlert, Building2 } from 'lucide-react';
 
 const getActiveReportTabFromView = (view: AppView): ConductReportTab => {
@@ -184,7 +196,18 @@ export default function App() {
       return DEFAULT_DORMITORIES;
     }
   });
-  const [standardBehaviors, setStandardBehaviors] = useState<StandardConductBehavior[]>([]);
+  const [standardBehaviors, setStandardBehaviors] = useState<StandardConductBehavior[]>(() => getLocalCachedBehaviors());
+  const [studentsLoaded, setStudentsLoaded] = useState<boolean>(false);
+  const [logsLoaded, setLogsLoaded] = useState<boolean>(false);
+  const [quotaExceeded, setQuotaExceeded] = useState<boolean>(false);
+  const [quotaExceededInfo, setQuotaExceededInfo] = useState<QuotaExceededInfo | null>(() => getLatestQuotaExceededInfo());
+  const [showQuotaModal, setShowQuotaModal] = useState<boolean>(false);
+  const [isRetryingConnection, setIsRetryingConnection] = useState<boolean>(false);
+  const hasAutoShownQuotaModalRef = useRef<boolean>(false);
+  const [isSyncingCloud, setIsSyncingCloud] = useState<boolean>(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(() => getLastCloudSyncTime());
+  const lastManualSyncRef = useRef<number>(0);
+  const fullHydratedRef = useRef<boolean>(false);
   const [loading, setLoading] = useState<boolean>(() => {
     try {
       // Clear any legacy persistent login from localStorage so browser restart requires fresh login
@@ -278,238 +301,257 @@ export default function App() {
   const [showAddStudentModal, setShowAddStudentModal] = useState<boolean>(false);
   const [editingStudent, setEditingStudent] = useState<Student | null>(null);
 
-  // 1. Realtime Listeners & Fast Parallel Initial Data Fetching
-  useEffect(() => {
-    let unsubscribeStudents: () => void = () => {};
-    let unsubscribeLogs: () => void = () => {};
-    let unsubscribeUsers: () => void = () => {};
-    let unsubscribeGrants: () => void = () => {};
-    let unsubscribeAdvisors: () => void = () => {};
-    let unsubscribeBehaviors: () => void = () => {};
-    let unsubscribeDormitories: () => void = () => {};
-
-    // Fast safety timeout: dismiss loading screen in max 600ms so user never waits
-    const safetyTimer = setTimeout(() => {
-      setLoading(false);
-    }, 600);
-
+  // Helper: Hydrate full workspace using Smart Cache (or force refresh from Firestore once)
+  const hydrateWorkspace = React.useCallback(async (forceRefresh: boolean = false) => {
+    setIsSyncingCloud(true);
     try {
-      // 1.1 Realtime listener for students collection (starts immediately)
-      unsubscribeStudents = onSnapshot(
-        collection(db, STUDENTS_COLLECTION),
-        (snapshot) => {
-          const loaded: Student[] = [];
-          const seenIds = new Set<string>();
-          snapshot.forEach((docSnap) => {
-            const studentData = docSnap.data() as Student;
-            if (studentData && studentData.id && !seenIds.has(studentData.id)) {
-              seenIds.add(studentData.id);
-              loaded.push(studentData);
-            }
-          });
-          setStudents(loaded);
-          setLoading(false);
-          if (!snapshot.empty) {
-            recordRealOperation('READ', snapshot.size, STUDENTS_COLLECTION, 'REALTIME_SNAPSHOT_STUDENTS', `โหลดรายชื่อนักเรียน ${snapshot.size} คน`);
-          }
-        },
-        (err) => {
-          console.warn('Firestore students error:', err);
-          setLoading(false);
-        }
-      );
+      const [
+        loadedStudents,
+        loadedLogs,
+        loadedUsers,
+        loadedGrants,
+        loadedAdvisors,
+        loadedBehaviors,
+        loadedDorms,
+        loadedSettings
+      ] = await Promise.all([
+        fetchAllStudents(forceRefresh),
+        fetchAllConductLogs(forceRefresh),
+        fetchAppUsers(forceRefresh),
+        fetchStudentAccessGrants(forceRefresh),
+        fetchHomeroomAdvisors(undefined, forceRefresh),
+        fetchStandardBehaviors(forceRefresh),
+        fetchDormitories(forceRefresh),
+        fetchSystemSettings(forceRefresh)
+      ]);
 
-      // 1.2 Realtime listener for conduct logs collection
-      unsubscribeLogs = onSnapshot(
-        collection(db, CONDUCT_LOGS_COLLECTION),
-        (snapshot) => {
-          const loadedLogs: ConductLog[] = [];
-          const seenIds = new Set<string>();
-          snapshot.forEach((docSnap) => {
-            const logData = docSnap.data() as ConductLog;
-            if (logData && logData.id && !seenIds.has(logData.id)) {
-              seenIds.add(logData.id);
-              loadedLogs.push(logData);
-            }
-          });
-          setConductLogs(loadedLogs);
-          if (!snapshot.empty) {
-            recordRealOperation('READ', snapshot.size, CONDUCT_LOGS_COLLECTION, 'REALTIME_SNAPSHOT_LOGS', `โหลดประวัติคะแนน ${snapshot.size} รายการ`);
-          }
-        },
-        (err) => {
-          console.warn('Firestore logs snapshot error:', err);
-        }
-      );
+      setStudents(loadedStudents);
+      setConductLogs(loadedLogs);
+      if (loadedUsers.length > 0) {
+        setUsers(loadedUsers);
+      }
+      setAccessGrants(loadedGrants);
+      setAdvisors(loadedAdvisors);
+      setStandardBehaviors(loadedBehaviors);
+      if (loadedDorms.length > 0) {
+        setDormitories(loadedDorms);
+      }
+      if (loadedSettings) {
+        setSystemSettings(loadedSettings);
+      }
+      setStudentsLoaded(true);
+      setLogsLoaded(true);
+      fullHydratedRef.current = true;
 
-      // 1.3 Realtime listener for users collection
-      unsubscribeUsers = onSnapshot(
-        collection(db, USERS_COLLECTION),
-        (snapshot) => {
-          if (!snapshot.empty) {
-            const list: AppUser[] = [];
-            snapshot.forEach((docSnap) => {
-              list.push(docSnap.data() as AppUser);
-            });
-            setUsers(prev => {
-              const merged = [...list];
-              // Ensure local additions are preserved
-              for (const p of prev) {
-                if (!merged.some(m => m.id === p.id || m.username.toLowerCase() === p.username.toLowerCase())) {
-                  merged.push(p);
-                }
-              }
-              try { localStorage.setItem('conduct_cached_users', JSON.stringify(merged)); } catch {}
-              return merged;
-            });
-          }
-        },
-        (err) => {
-          console.warn('Firestore users snapshot error:', err);
-        }
-      );
-
-      // 1.4 Realtime listener for student access grants
-      unsubscribeGrants = onSnapshot(
-        collection(db, ACCESS_GRANTS_COLLECTION),
-        (snapshot) => {
-          const list: StudentAccessGrant[] = [];
-          snapshot.forEach((docSnap) => {
-            list.push(docSnap.data() as StudentAccessGrant);
-          });
-          setAccessGrants(list.sort((a, b) => new Date(b.grantedAt).getTime() - new Date(a.grantedAt).getTime()));
-        },
-        (err) => {
-          console.warn('Firestore grants snapshot error:', err);
-        }
-      );
-
-      // 1.5 Realtime listener for homeroom advisors
-      unsubscribeAdvisors = onSnapshot(
-        collection(db, ADVISORS_COLLECTION),
-        (snapshot) => {
-          const list: HomeroomAdvisor[] = [];
-          snapshot.forEach((docSnap) => {
-            list.push(docSnap.data() as HomeroomAdvisor);
-          });
-          setAdvisors(list);
-        },
-        (err) => {
-          console.warn('Firestore advisors snapshot error:', err);
-        }
-      );
-
-      // 1.6 Realtime listener for standard conduct behaviors
-      unsubscribeBehaviors = onSnapshot(
-        collection(db, STANDARD_BEHAVIORS_COLLECTION),
-        (snapshot) => {
-          if (snapshot.empty) {
-            fetchStandardBehaviors().then(setStandardBehaviors);
-            return;
-          }
-          const list: StandardConductBehavior[] = [];
-          const seenIds = new Set<string>();
-          snapshot.forEach((docSnap) => {
-            const b = docSnap.data() as StandardConductBehavior;
-            if (b && b.id && !seenIds.has(b.id)) {
-              seenIds.add(b.id);
-              list.push(b);
-            }
-          });
-          list.sort((a, b) => {
-            if (a.type !== b.type) return a.type === 'DEDUCT' ? -1 : 1;
-            if (a.category !== b.category) return (a.category || '').localeCompare(b.category || '', 'th');
-            return (a.points || 0) - (b.points || 0);
-          });
-          setStandardBehaviors(list);
-        },
-        (err) => {
-          console.warn('Firestore behaviors snapshot error:', err);
-        }
-      );
-
-      // 1.7 Snapshot listener for Dormitories
-      unsubscribeDormitories = onSnapshot(
-        collection(db, DORMITORIES_COLLECTION),
-        (snapshot) => {
-          if (!snapshot.empty) {
-            const list: Dormitory[] = [];
-            snapshot.forEach((docSnap) => {
-              const d = docSnap.data() as Dormitory;
-              if (d && d.id) {
-                list.push(d);
-              }
-            });
-            list.sort((a, b) => a.dormNumber - b.dormNumber);
-            setDormitories(list);
-            try { localStorage.setItem('conduct_cached_dormitories', JSON.stringify(list)); } catch {}
-          }
-        },
-        (err) => {
-          console.warn('Firestore dormitories snapshot error:', err);
-        }
-      );
-
-      // 1.8 Parallel initial fetch for fast non-blocking hydration
-      Promise.allSettled([
-        fetchSystemSettings(),
-        fetchAppUsers(),
-        fetchStudentAccessGrants(),
-        fetchHomeroomAdvisors(),
-        fetchStandardBehaviors(),
-        fetchDormitories()
-      ]).then(([settingsRes, usersRes, grantsRes, advisorsRes, behaviorsRes, dormsRes]) => {
-        if (settingsRes.status === 'fulfilled' && settingsRes.value) {
-          setSystemSettings(settingsRes.value);
-          try { localStorage.setItem('conduct_cached_settings', JSON.stringify(settingsRes.value)); } catch {}
-        }
-        if (usersRes.status === 'fulfilled' && usersRes.value && usersRes.value.length > 0) {
-          setUsers(prev => {
-            const fetched = usersRes.value;
-            const merged = [...fetched];
-            for (const p of prev) {
-              if (!merged.some(m => m.id === p.id || m.username.toLowerCase() === p.username.toLowerCase())) {
-                merged.push(p);
-              }
-            }
-            try { localStorage.setItem('conduct_cached_users', JSON.stringify(merged)); } catch {}
-            return merged;
-          });
-        }
-        if (grantsRes.status === 'fulfilled' && grantsRes.value) {
-          setAccessGrants(grantsRes.value);
-        }
-        if (advisorsRes.status === 'fulfilled' && advisorsRes.value) {
-          setAdvisors(advisorsRes.value);
-        }
-        if (behaviorsRes.status === 'fulfilled' && behaviorsRes.value) {
-          setStandardBehaviors(behaviorsRes.value);
-        }
-        if (dormsRes.status === 'fulfilled' && dormsRes.value && dormsRes.value.length > 0) {
-          setDormitories(dormsRes.value);
-          try { localStorage.setItem('conduct_cached_dormitories', JSON.stringify(dormsRes.value)); } catch {}
-        }
-        setLoading(false);
-      });
-    } catch (e) {
-      console.error('Initialization error:', e);
-      setStudents(INITIAL_SAMPLE_STUDENTS);
-      setConductLogs(INITIAL_SAMPLE_LOGS);
-      setAdvisors([]);
+      const syncTs = forceRefresh ? Date.now() : (getLastCloudSyncTime() || Date.now());
+      setLastCloudSyncTime(syncTs);
+      setLastSyncedAt(syncTs);
+    } catch (err: any) {
+      console.warn('Workspace hydration warning:', err);
+      if (isQuotaExceededError(err)) {
+        setQuotaExceeded(true);
+      }
+    } finally {
+      setIsSyncingCloud(false);
       setLoading(false);
     }
+  }, []);
+
+  // Manual Cloud Sync with cooldown protection against rapid repeated reads
+  const handleManualCloudSync = React.useCallback(async (): Promise<{ synced: boolean; reason?: string }> => {
+    const now = Date.now();
+    const elapsed = now - lastManualSyncRef.current;
+    if (elapsed < MANUAL_SYNC_COOLDOWN_MS) {
+      const waitSec = Math.ceil((MANUAL_SYNC_COOLDOWN_MS - elapsed) / 1000);
+      return { synced: false, reason: `กรุณารออีก ${waitSec} วินาทีก่อนซิงค์อีกครั้ง เพื่อประหยัดโควต้า Read` };
+    }
+    lastManualSyncRef.current = now;
+    hasAutoShownQuotaModalRef.current = false;
+
+    // Student-only session: fetch ONLY that 1 student and their logs (instead of the whole database)
+    if (studentGrant && !currentUser) {
+      setIsSyncingCloud(true);
+      try {
+        const res = await lookupStudentForPortal(studentGrant.studentId);
+        if (res.student) {
+          setStudents([res.student]);
+          setConductLogs(res.logs);
+          setAccessGrants(res.grants);
+        }
+        const ts = Date.now();
+        setLastCloudSyncTime(ts);
+        setLastSyncedAt(ts);
+        return { synced: true };
+      } catch (err) {
+        if (isQuotaExceededError(err)) {
+          setQuotaExceeded(true);
+          notifyQuotaExceeded(err, 'ซิงค์ข้อมูลคะแนนนักเรียน', 'READ');
+        }
+        return { synced: false, reason: 'ไม่สามารถซิงค์ข้อมูลได้ในขณะนี้' };
+      } finally {
+        setIsSyncingCloud(false);
+      }
+    }
+
+    await hydrateWorkspace(true);
+    return { synced: true };
+  }, [currentUser, studentGrant, hydrateWorkspace]);
+
+  // Global listener for Firestore Quota Exceeded events -> auto-display offline explanation popup
+  useEffect(() => {
+    const existing = getLatestQuotaExceededInfo();
+    if (existing) {
+      setQuotaExceeded(true);
+      setQuotaExceededInfo(existing);
+      if (!hasAutoShownQuotaModalRef.current) {
+        hasAutoShownQuotaModalRef.current = true;
+        setShowQuotaModal(true);
+      }
+    }
+    return onQuotaExceeded((info) => {
+      setQuotaExceeded(true);
+      setQuotaExceededInfo(info);
+      if (!hasAutoShownQuotaModalRef.current) {
+        hasAutoShownQuotaModalRef.current = true;
+        setShowQuotaModal(true);
+      }
+    });
+  }, []);
+
+  const handleRetryQuotaConnection = React.useCallback(async () => {
+    setIsRetryingConnection(true);
+    try {
+      const res = await testFirestoreConnection();
+      if (res.connected) {
+        clearLatestQuotaExceededInfo();
+        setQuotaExceeded(false);
+        setQuotaExceededInfo(null);
+        hasAutoShownQuotaModalRef.current = false;
+        setShowQuotaModal(false);
+      } else if (res.isQuotaExceeded) {
+        const latest = getLatestQuotaExceededInfo();
+        if (latest) {
+          setQuotaExceededInfo(latest);
+        }
+      }
+    } finally {
+      setIsRetryingConnection(false);
+    }
+  }, []);
+
+  // Targeted single-student lookup for LoginModal (prevents loading all students before login)
+  const handlePortalStudentLookup = React.useCallback(async (studentId: string) => {
+    try {
+      const result = await lookupStudentForPortal(studentId);
+      // Lazily ensure advisors & standard behaviors are available from cache/server only when needed
+      const [advList, bhvList] = await Promise.all([
+        advisors.length > 0 ? Promise.resolve(advisors) : fetchHomeroomAdvisors(undefined, false),
+        standardBehaviors.length > 0 ? Promise.resolve(standardBehaviors) : fetchStandardBehaviors(false)
+      ]);
+      if (advisors.length === 0 && advList.length > 0) setAdvisors(advList);
+      if (standardBehaviors.length === 0 && bhvList.length > 0) setStandardBehaviors(bhvList);
+      return result;
+    } catch (err) {
+      if (isQuotaExceededError(err)) setQuotaExceeded(true);
+      throw err;
+    }
+  }, [advisors, standardBehaviors]);
+
+  // 1A. Minimal Startup Bootstrap (ONLY Settings 1 doc + Cached Users — ZERO reads on students/logs before login)
+  useEffect(() => {
+    let isMounted = true;
+    const safetyTimer = setTimeout(() => {
+      if (isMounted) setLoading(false);
+    }, 450);
+
+    Promise.all([
+      fetchSystemSettings(false),
+      fetchAppUsers(false)
+    ])
+      .then(([settingsVal, usersVal]) => {
+        if (!isMounted) return;
+        if (settingsVal) {
+          setSystemSettings(settingsVal);
+          try { localStorage.setItem('conduct_cached_settings', JSON.stringify(settingsVal)); } catch {}
+        }
+        if (usersVal && usersVal.length > 0) {
+          setUsers(usersVal);
+        }
+      })
+      .catch((err) => {
+        if (isQuotaExceededError(err)) setQuotaExceeded(true);
+      })
+      .finally(() => {
+        if (isMounted) setLoading(false);
+      });
 
     return () => {
+      isMounted = false;
       clearTimeout(safetyTimer);
-      unsubscribeStudents();
-      unsubscribeLogs();
-      unsubscribeUsers();
-      unsubscribeGrants();
-      unsubscribeAdvisors();
-      unsubscribeBehaviors();
-      unsubscribeDormitories();
     };
   }, []);
+
+  // 1B. Role-Scoped Smart Cache Hydration (Only hydrates full collections after staff login or public portal mode)
+  useEffect(() => {
+    const isStaffAuthenticated = currentUser !== null;
+    const isPublicPortalOpen = systemSettings.requireLoginBeforeAccess === false;
+
+    if (isStaffAuthenticated || isPublicPortalOpen) {
+      if (!fullHydratedRef.current) {
+        hydrateWorkspace(false);
+      }
+      return;
+    }
+
+    if (studentGrant && !currentUser) {
+      // Student session: fetch ONLY this 1 student + their own logs
+      let isMounted = true;
+      setIsSyncingCloud(true);
+      Promise.all([
+        lookupStudentForPortal(studentGrant.studentId),
+        fetchHomeroomAdvisors(undefined, false),
+        fetchStandardBehaviors(false),
+        fetchDormitories(false)
+      ])
+        .then(([portalRes, advs, bhvs, dorms]) => {
+          if (!isMounted) return;
+          if (portalRes.student) {
+            setStudents([portalRes.student]);
+            setConductLogs(portalRes.logs);
+            setAccessGrants(portalRes.grants);
+          }
+          setAdvisors(advs);
+          setStandardBehaviors(bhvs);
+          if (dorms.length > 0) setDormitories(dorms);
+          setStudentsLoaded(true);
+          setLogsLoaded(true);
+        })
+        .catch((err) => {
+          if (isQuotaExceededError(err)) setQuotaExceeded(true);
+        })
+        .finally(() => {
+          if (isMounted) setIsSyncingCloud(false);
+        });
+      return () => {
+        isMounted = false;
+      };
+    }
+  }, [currentUser, studentGrant, systemSettings.requireLoginBeforeAccess, hydrateWorkspace]);
+
+  // 1C. Sync Optimistic UI state changes back to local IndexedDB Smart Cache (0 Firestore Reads!)
+  useEffect(() => {
+    if (!currentUser || !studentsLoaded || !logsLoaded || !fullHydratedRef.current) return;
+    const timer = setTimeout(() => {
+      setCachedCollection('students', students);
+      setCachedCollection('conduct_logs', conductLogs);
+      setCachedCollection('app_users', users);
+      setCachedCollection('student_access_grants', accessGrants);
+      setCachedCollection('homeroom_advisors', advisors);
+      setCachedCollection('standard_conduct_behaviors', standardBehaviors);
+      setCachedCollection('dormitories', dormitories);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [currentUser, studentsLoaded, logsLoaded, students, conductLogs, users, accessGrants, advisors, standardBehaviors, dormitories]);
 
   // Update page title & favicon/branding
   useEffect(() => {
@@ -554,6 +596,14 @@ export default function App() {
     sessionStorage.removeItem('conduct_auth_user');
     sessionStorage.removeItem('conduct_student_grant');
     localStorage.removeItem('conduct_auth_user');
+    if (systemSettings.requireLoginBeforeAccess !== false) {
+      fullHydratedRef.current = false;
+      setStudentsLoaded(false);
+      setLogsLoaded(false);
+      setStudents([]);
+      setConductLogs([]);
+      setAccessGrants([]);
+    }
     setCurrentView('HOME');
   };
 
@@ -586,6 +636,7 @@ export default function App() {
       await recordConductLogTransaction(finalLog, updatedStudent);
     } catch (err: any) {
       console.error('Error persisting conduct log transaction:', err);
+      notifyQuotaExceeded(err, `บันทึกคะแนนนักเรียน ${updatedStudent.id}`, 'WRITE');
     }
   };
 
@@ -610,6 +661,7 @@ export default function App() {
       await updateConductLogTransaction(updatedLog, updatedStudent);
     } catch (err: any) {
       console.error('Error updating conduct log transaction:', err);
+      notifyQuotaExceeded(err, `แก้ไขประวัติคะแนนนักเรียน ${updatedStudent.id}`, 'WRITE');
     }
   };
 
@@ -631,6 +683,7 @@ export default function App() {
       await deleteConductLogTransaction(log.id, updatedStudent);
     } catch (err: any) {
       console.error('Error deleting conduct log transaction:', err);
+      notifyQuotaExceeded(err, `ลบประวัติคะแนนนักเรียน ${updatedStudent.id}`, 'DELETE');
     }
   };
 
@@ -718,6 +771,7 @@ export default function App() {
       await saveStudentToDb(newStudent);
     } catch (err: any) {
       console.error('Error saving student to db:', err);
+      notifyQuotaExceeded(err, `บันทึกข้อมูลนักเรียนใหม่ ${newStudent.id}`, 'WRITE');
     }
   };
 
@@ -732,6 +786,7 @@ export default function App() {
       await saveStudentToDb(updatedStudent);
     } catch (err: any) {
       console.error('Error updating student in db:', err);
+      notifyQuotaExceeded(err, `อัปเดตข้อมูลนักเรียน ${updatedStudent.id}`, 'WRITE');
     }
   };
 
@@ -753,6 +808,7 @@ export default function App() {
       await deleteStudentConductLogs(studentId);
     } catch (err: any) {
       console.error('Error deleting student from db:', err);
+      notifyQuotaExceeded(err, `ลบข้อมูลนักเรียน ${studentId}`, 'DELETE');
     }
   };
 
@@ -919,8 +975,12 @@ export default function App() {
 
   const handleBatchSaveAdvisors = async (importedAdvisors: HomeroomAdvisor[], syncToStudents: boolean = true) => {
     const res = await batchSaveHomeroomAdvisors(importedAdvisors, syncToStudents);
-    const updated = await fetchHomeroomAdvisors();
-    setAdvisors(updated);
+    setAdvisors(prev => {
+      const map = new Map<string, HomeroomAdvisor>();
+      prev.forEach(a => map.set(a.id, a));
+      importedAdvisors.forEach(a => map.set(a.id, a));
+      return Array.from(map.values());
+    });
     return res;
   };
 
@@ -964,6 +1024,7 @@ export default function App() {
       await saveDormitory(dormitory);
     } catch (err: any) {
       console.error('Error saving dormitory:', err);
+      notifyQuotaExceeded(err, `บันทึกข้อมูลหอพัก ${dormitory.name}`, 'WRITE');
     }
   };
 
@@ -976,6 +1037,7 @@ export default function App() {
       await deleteDormitory(dormId);
     } catch (err: any) {
       console.error('Error deleting dormitory:', err);
+      notifyQuotaExceeded(err, `ลบข้อมูลหอพัก ${dormId}`, 'DELETE');
     }
   };
 
@@ -990,6 +1052,7 @@ export default function App() {
       await syncStudentsToDormitoriesInDb(updatedStudents, dormitories, systemSettings.currentAcademicYear);
     } catch (e) {
       console.warn('syncStudentsToDormitoriesInDb warning:', e);
+      notifyQuotaExceeded(e, 'ซิงค์ข้อมูลหอพักนักเรียน', 'WRITE');
     }
     setStudents(updatedStudents);
     try {
@@ -1071,6 +1134,7 @@ export default function App() {
       await saveStandardBehavior(behavior);
     } catch (err: any) {
       console.error('Error saving standard behavior:', err);
+      notifyQuotaExceeded(err, `บันทึกเกณฑ์พฤติกรรมมาตรฐาน`, 'WRITE');
     }
   };
 
@@ -1083,13 +1147,24 @@ export default function App() {
       await deleteStandardBehavior(behaviorId);
     } catch (err: any) {
       console.error('Error deleting standard behavior:', err);
+      notifyQuotaExceeded(err, `ลบเกณฑ์พฤติกรรมมาตรฐาน`, 'DELETE');
     }
   };
 
   const handleBatchSaveStandardBehaviors = async (behaviorsToSave: StandardConductBehavior[]) => {
     const count = await batchSaveStandardBehaviors(behaviorsToSave);
-    const updated = await fetchStandardBehaviors();
-    setStandardBehaviors(updated);
+    setStandardBehaviors(prev => {
+      const map = new Map<string, StandardConductBehavior>();
+      prev.forEach(b => map.set(b.id, b));
+      behaviorsToSave.forEach(b => map.set(b.id, b));
+      const merged = Array.from(map.values()).sort((a, b) => {
+        if (a.type !== b.type) return a.type === 'DEDUCT' ? -1 : 1;
+        if (a.category !== b.category) return (a.category || '').localeCompare(b.category || '', 'th');
+        return (a.points || 0) - (b.points || 0);
+      });
+      setLocalCachedBehaviors(merged);
+      return merged;
+    });
     return count;
   };
 
@@ -1111,18 +1186,26 @@ export default function App() {
 
   const handleSeedSampleData = async () => {
     const res = await seedSampleMockData();
+    await hydrateWorkspace(true);
     return res;
+  };
+
+  const handleImportBackup = async (data: any) => {
+    await importDatabaseBackup(data);
+    await hydrateWorkspace(true);
   };
 
   const handleResetDatabase = async () => {
     await resetDatabaseToAdminOnly();
+    await clearAllSmartCache();
     setStudents([]);
     setConductLogs([]);
+    setAdvisors([]);
+    setAccessGrants([]);
     setSelectedStudentId('');
     sessionStorage.removeItem('conduct_student_grant');
     setStudentGrant(null);
-    const refreshedUsers = await fetchAppUsers();
-    setUsers(refreshedUsers);
+    setUsers([DEFAULT_ADMIN_USER]);
   };
 
   const handleClearIndividualStudentConduct = async (studentId: string) => {
@@ -1189,32 +1272,7 @@ export default function App() {
     return res;
   };
 
-  // ตรวจสอบนักเรียนที่โดนลบประวัติและร่องรอยคะแนนความประพฤติ เพื่อปรับคืนสถานะปกติและนำออกจาก 6 เกณฑ์มาตรฐานโดยอัตโนมัติ
-  useEffect(() => {
-    if (loading || students.length === 0) return;
-
-    // ตรวจสอบว่ามีนักเรียนที่ไม่มีประวัติคะแนนเลย แต่ยังมีร่องรอยคะแนนค้างอยู่หรือไม่
-    const hasDirtyClearedStudent = students.some(s => {
-      const logsCount = conductLogs.filter(l => l.studentId === s.id).length;
-      if (logsCount === 0) {
-        return (
-          Number(s.currentScore) !== 100 ||
-          Number(s.bankedPoints || 0) !== 0 ||
-          Number(s.totalDeductionsCount || 0) !== 0 ||
-          Number(s.totalDeductedPoints || 0) !== 0 ||
-          Number(s.totalAddedPoints || 0) !== 0 ||
-          s.hasNeverBeenDeducted !== true
-        );
-      }
-      return false;
-    });
-
-    if (hasDirtyClearedStudent) {
-      auditAndReconcileClearedStudentsConduct().catch(err => {
-        console.warn('Auto conduct audit notice:', err);
-      });
-    }
-  }, [loading, students, conductLogs]);
+  // (Automatic background conduct audit on page load removed to prevent unnecessary Firestore read/write spikes; use DatabaseSettings manual tool instead.)
 
   // Student selection
   const handleSelectStudent = (studentId: string) => {
@@ -1252,6 +1310,16 @@ export default function App() {
   // If not logged in and not authorized student -> check authentication
   const isAuthenticated = currentUser !== null || studentGrant !== null;
 
+  const quotaModalElement = (
+    <QuotaExceededModal
+      isOpen={showQuotaModal}
+      info={quotaExceededInfo}
+      onClose={() => setShowQuotaModal(false)}
+      onRetryConnection={handleRetryQuotaConnection}
+      isRetrying={isRetryingConnection}
+    />
+  );
+
   // If requireLoginBeforeAccess is enabled (default: true) and user is not authenticated:
   // Strictly enforce login before accessing the system!
   if (!isAuthenticated && systemSettings.requireLoginBeforeAccess !== false) {
@@ -1260,6 +1328,24 @@ export default function App() {
         {/* Ambient background glow */}
         <div className="absolute top-0 left-1/2 -translate-x-1/2 w-full max-w-7xl h-96 bg-indigo-600/10 rounded-full blur-3xl pointer-events-none" />
         <div className="absolute bottom-0 right-0 w-96 h-96 bg-violet-600/10 rounded-full blur-3xl pointer-events-none" />
+
+        {quotaExceeded && (
+          <div className="relative z-40 mx-auto mt-3 px-4 w-full max-w-2xl">
+            <div className="bg-rose-950/90 border border-rose-500/60 rounded-2xl px-4 py-2.5 text-rose-100 flex items-center justify-between gap-3 shadow-lg">
+              <div className="flex items-center gap-2.5 text-xs">
+                <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0" />
+                <span>ระบบอยู่ในโหมดออฟไลน์ชั่วคราวเนื่องจากโควต้า Firestore รายวันเต็ม</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowQuotaModal(true)}
+                className="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold shrink-0 cursor-pointer"
+              >
+                ดูสาเหตุ / วิธีแก้ไข
+              </button>
+            </div>
+          </div>
+        )}
 
         <LoginModal
           isOpen={true}
@@ -1274,8 +1360,11 @@ export default function App() {
           onStaffLogin={handleStaffLogin}
           onLoginStaff={handleStaffLogin}
           onStudentAuthorizedView={handleStudentAuthorizedView}
+          onLookupStudentById={handlePortalStudentLookup}
           systemSettings={systemSettings}
         />
+
+        {quotaModalElement}
       </div>
     );
   }
@@ -1298,6 +1387,9 @@ export default function App() {
           onCloseMobile={() => setMobileSidebarOpen(false)}
           onLogout={handleLogout}
           onOpenChangePassword={() => setPasswordTargetUser(currentUser)}
+          isSyncingCloud={isSyncingCloud}
+          lastSyncedAt={lastSyncedAt}
+          onManualSync={handleManualCloudSync}
         />
       )}
 
@@ -1321,6 +1413,41 @@ export default function App() {
 
         {/* Main Content Area: Full width display on right side */}
         <main className="flex-1 w-full px-4 sm:px-6 lg:px-8 py-5 sm:py-6 pb-28 lg:pb-10 min-w-0">
+          {/* Firestore Daily Quota Notice Banner */}
+          {quotaExceeded && (
+            <div className="mb-5 bg-rose-50 border border-rose-200 rounded-2xl p-3.5 sm:p-4 text-rose-950 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-xl bg-rose-600 text-white flex items-center justify-center shrink-0">
+                  <ShieldAlert className="w-5 h-5" />
+                </div>
+                <div className="text-xs sm:text-sm space-y-0.5">
+                  <p className="font-bold text-rose-900">
+                    โควต้าการอ่านข้อมูล Firestore รายวันเต็มแล้ว (Free Tier Daily Read Limit)
+                  </p>
+                  <p className="text-rose-700 text-xs">
+                    ระบบกำลังแสดงข้อมูลจากแคชที่มีอยู่ โควต้าจะรีเซ็ตอัตโนมัติในวันถัดไป หรือตรวจสอบ/อัปเกรดแพ็กเกจได้ที่ Firebase Console
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowQuotaModal(true)}
+                  className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-bold shrink-0 cursor-pointer"
+                >
+                  ดูสาเหตุที่ออฟไลน์ / วิธีแก้ไข
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQuotaExceeded(false)}
+                  className="px-3 py-1.5 bg-white hover:bg-rose-100 text-rose-800 border border-rose-200 rounded-lg text-xs font-bold shrink-0 cursor-pointer"
+                >
+                  รับทราบ
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Staff 2 Restricted Classroom Notice Banner */}
           {currentUser?.role === 'staff' && (currentUser.allowedClassrooms?.length ?? 0) > 0 && (
             <div className="mb-5 bg-gradient-to-r from-amber-50 via-amber-50/90 to-amber-100/60 border border-amber-200 rounded-2xl p-3.5 sm:p-4 text-amber-950 flex flex-col md:flex-row items-start md:items-center justify-between gap-3 shadow-xs">
@@ -1731,9 +1858,13 @@ export default function App() {
                   advisors={advisors}
                   standardBehaviors={standardBehaviors}
                   accessGrants={accessGrants}
+                  isSyncingCloud={isSyncingCloud}
+                  lastSyncedAt={lastSyncedAt}
+                  onManualSync={handleManualCloudSync}
+                  onOpenQuotaModal={() => setShowQuotaModal(true)}
                   onClose={() => setCurrentView('DASHBOARD')}
                   onExportBackup={exportDatabaseBackup}
-                  onImportBackup={importDatabaseBackup}
+                  onImportBackup={handleImportBackup}
                   onSeedSampleData={handleSeedSampleData}
                   onClearSampleData={handleClearSampleData}
                   onClearAllStudentPhotos={handleClearAllStudentPhotos}
@@ -1864,6 +1995,7 @@ export default function App() {
           onStaffLogin={handleStaffLogin}
           onLoginStaff={handleStaffLogin}
           onStudentAuthorizedView={handleStudentAuthorizedView}
+          onLookupStudentById={handlePortalStudentLookup}
           systemSettings={systemSettings}
         />
       )}
@@ -1977,6 +2109,9 @@ export default function App() {
           }}
         />
       )}
+
+      {/* 8. Firestore Quota Exceeded Offline Alert Popup */}
+      {quotaModalElement}
     </div>
   );
 }
