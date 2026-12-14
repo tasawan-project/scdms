@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { Student, ConductLog, ConductType, StandardConductBehavior } from '../types';
-import { fetchStandardBehaviors } from '../firebase';
+import { fetchStandardBehaviors } from '../supabase';
 import { recalculateStudentScoresFromLogs, calculateStudentGrade, computeLogsWithRunningScores } from '../utils/conductLogic';
 import { StudentAvatar } from './StudentAvatar';
 import { ThaiDatePicker } from './ThaiDatePicker';

@@ -9,6 +9,7 @@ import {
 import { calculateStudentGrade } from '../utils/conductLogic';
 import { StudentAvatar } from './StudentAvatar';
 import { Pagination } from './Pagination';
+import { getSupabaseDashboardUrl, getSupabaseConfigInfo } from '../supabase';
 import {
   Upload,
   Image as ImageIcon,
@@ -204,8 +205,8 @@ export const StudentPhotoManagerModal: React.FC<StudentPhotoManagerModalProps> =
     setSaveSuccessCount(null);
   };
 
-  // Bulk save matched photos to Firestore
-  const handleSaveBatchToFirestore = async () => {
+  // Bulk save matched photos to Supabase Storage & PostgreSQL
+  const handleSaveBatchToSupabase = async () => {
     const matchedItems = batchItems.filter(item => item.matchedStudent && item.status !== 'SAVED');
     if (matchedItems.length === 0) {
       alert('ไม่มีรูปภาพที่ตรงกับรหัสนักเรียนในระบบให้บันทึก');
@@ -355,21 +356,21 @@ export const StudentPhotoManagerModal: React.FC<StudentPhotoManagerModalProps> =
                 </span>
               </div>
               <p className="text-xs text-indigo-200 mt-0.5">
-                ตั้งชื่อไฟล์ด้วยรหัสนักเรียน เช่น <span className="font-mono bg-white/10 px-1.5 py-0.5 rounded font-bold text-white">06055.jpg</span> บีบอัดและแนบลงฐานข้อมูล Firebase Firestore โดยตรง
+                ตั้งชื่อไฟล์ด้วยรหัสนักเรียน เช่น <span className="font-mono bg-white/10 px-1.5 py-0.5 rounded font-bold text-white">06055.jpg</span> บีบอัดและอัปโหลดลง Supabase Storage (<code className="font-mono">student-photos</code>) โดยตรง
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
             <a
-              href="https://console.firebase.google.com/project/ai-studio-smartconductscor-4396ee42-1c9a-4d27-9a07-793753d38de1/firestore"
+              href={getSupabaseDashboardUrl()}
               target="_blank"
               rel="noopener noreferrer"
               className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold border border-white/20 transition-colors shadow-2xs"
-              title="เปิดหน้าจัดการฐานข้อมูล Firebase Firestore Console (ควรปิดแท็บเมื่อไม่ได้ใช้งานเพื่อประหยัดยอด Read)"
+              title="เปิดหน้าจัดการฐานข้อมูลและ Storage ใน Supabase Dashboard"
             >
-              <Database className="w-3.5 h-3.5 text-amber-300" />
-              <span>ไปยัง Firebase Console</span>
+              <Database className="w-3.5 h-3.5 text-emerald-300" />
+              <span>ไปยัง Supabase Dashboard</span>
               <ExternalLink className="w-3 h-3 text-indigo-200" />
             </a>
 
@@ -426,18 +427,18 @@ export const StudentPhotoManagerModal: React.FC<StudentPhotoManagerModalProps> =
           <div className="flex items-center gap-2.5 text-xs text-slate-500 w-full sm:w-auto justify-between sm:justify-end flex-wrap">
             <div className="flex items-center gap-1.5">
               <HardDrive className="w-4 h-4 text-slate-400" />
-              <span>บันทึกลง Firebase: <strong className="text-slate-800 font-mono">{totalStudentsWithPhoto}</strong> / {students.length} คน</span>
+              <span>อัปโหลดใน Supabase Storage: <strong className="text-slate-800 font-mono">{totalStudentsWithPhoto}</strong> / {students.length} คน</span>
             </div>
 
             <a
-              href="https://console.firebase.google.com/project/ai-studio-smartconductscor-4396ee42-1c9a-4d27-9a07-793753d38de1/firestore"
+              href={getSupabaseDashboardUrl()}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 hover:text-indigo-900 border border-indigo-200 text-[11px] font-bold transition-colors cursor-pointer"
-              title="เปิดฐานข้อมูล Firestore ในแท็บใหม่ (การเปิดค้างไว้หรือรีเฟรชรายการเอกสารจะนับเป็นยอด Read)"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 hover:text-emerald-900 border border-emerald-200 text-[11px] font-bold transition-colors cursor-pointer"
+              title="เปิดหน้าจัดการ Supabase Storage และฐานข้อมูลในแท็บใหม่"
             >
-              <Database className="w-3 h-3 text-amber-600" />
-              <span>Cloud Firestore</span>
+              <Database className="w-3 h-3 text-emerald-600" />
+              <span>Supabase Storage</span>
               <ExternalLink className="w-2.5 h-2.5 opacity-70" />
             </a>
 
@@ -584,19 +585,19 @@ export const StudentPhotoManagerModal: React.FC<StudentPhotoManagerModalProps> =
                     </button>
 
                     <button
-                      onClick={handleSaveBatchToFirestore}
+                      onClick={handleSaveBatchToSupabase}
                       disabled={isSavingBatch || batchStats.matchedCount === 0}
                       className="flex-1 sm:flex-none px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-md shadow-indigo-200 flex items-center justify-center gap-2 cursor-pointer transition-all"
                     >
                       {isSavingBatch ? (
                         <>
                           <RefreshCw className="w-4 h-4 animate-spin" />
-                          <span>กำลังบันทึกลง Firebase...</span>
+                          <span>กำลังอัปโหลดไปยัง Supabase Storage...</span>
                         </>
                       ) : (
                         <>
                           <Check className="w-4 h-4" />
-                          <span>บันทึก {batchStats.matchedCount} รูปภาพลง Firebase Firestore</span>
+                          <span>บันทึก {batchStats.matchedCount} รูปภาพลง Supabase</span>
                         </>
                       )}
                     </button>
@@ -610,7 +611,7 @@ export const StudentPhotoManagerModal: React.FC<StudentPhotoManagerModalProps> =
                     <div>
                       <p className="text-sm">บันทึกรูปภาพนักเรียนสำเร็จเรียบร้อยแล้ว {saveSuccessCount} คน!</p>
                       <p className="text-emerald-700 font-normal mt-0.5">
-                        ข้อมูลรูปภาพถูกบีบอัดและจัดเก็บลงในเอกสารของนักเรียนบน Firebase Firestore เรียบร้อยแล้ว
+                        รูปภาพถูกอัปโหลดไปยัง Supabase Storage (bucket: student-photos) และเชื่อม URL กับฐานข้อมูล Supabase เรียบร้อยแล้ว
                       </p>
                     </div>
                   </div>
@@ -872,18 +873,18 @@ export const StudentPhotoManagerModal: React.FC<StudentPhotoManagerModalProps> =
         <div className="bg-slate-50 border-t border-slate-200 px-5 sm:px-6 py-3.5 flex flex-col sm:flex-row items-center justify-between gap-3 flex-shrink-0">
           <div className="flex items-center gap-2 text-xs text-slate-500 flex-wrap">
             <Sparkles className="w-4 h-4 text-indigo-500 shrink-0" />
-            <span>รูปภาพทั้งหมดจะถูกจัดเก็บไว้กับข้อมูลนักเรียนใน</span>
+            <span>รูปภาพทั้งหมดจะถูกจัดเก็บไว้ใน</span>
             <a
-              href="https://console.firebase.google.com/project/ai-studio-smartconductscor-4396ee42-1c9a-4d27-9a07-793753d38de1/firestore"
+              href={getSupabaseDashboardUrl()}
               target="_blank"
               rel="noopener noreferrer"
-              className="text-indigo-600 hover:text-indigo-800 font-bold hover:underline inline-flex items-center gap-1"
-              title="เปิด Firebase Console (ควรปิดแท็บเมื่อไม่ได้ใช้งานเพื่อไม่ให้เสียยอด Read)"
+              className="text-emerald-600 hover:text-emerald-800 font-bold hover:underline inline-flex items-center gap-1"
+              title="เปิด Supabase Dashboard"
             >
-              <span>Firebase Firestore</span>
+              <span>Supabase Storage (student-photos)</span>
               <ExternalLink className="w-3 h-3" />
             </a>
-            <span className="text-slate-400">| Project: ai-studio-smartconductscor-4396ee42</span>
+            <span className="text-slate-400">| Project: {getSupabaseConfigInfo().projectRef}</span>
           </div>
 
           <button
@@ -908,7 +909,7 @@ export const StudentPhotoManagerModal: React.FC<StudentPhotoManagerModalProps> =
             <div className="text-center space-y-1">
               <h3 className="font-bold text-slate-900 text-base">ยืนยันการล้างรูปถ่ายนักเรียนทั้งหมด?</h3>
               <p className="text-xs text-slate-500">
-                การดำเนินการนี้จะลบรูปถ่ายนักเรียนทั้งหมดออกจากฐานข้อมูล Firebase Firestore เพื่อประหยัดพื้นที่จัดเก็บ โดยข้อมูลคะแนนและประวัติความประพฤติจะไม่ได้รับผลกระทบ
+                การดำเนินการนี้จะลบรูปถ่ายนักเรียนทั้งหมดออกจาก Supabase Storage และฐานข้อมูล Supabase เพื่อประหยัดพื้นที่จัดเก็บ โดยข้อมูลคะแนนและประวัติความประพฤติจะไม่ได้รับผลกระทบ
               </p>
             </div>
 

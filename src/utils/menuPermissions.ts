@@ -585,7 +585,7 @@ export const ALL_MENU_DEFINITIONS: MenuItemDefinition[] = [
     shortTitle: 'สถิติการใช้งาน & โควต้า',
     category: 'SETTINGS',
     categoryName: 'ตั้งค่าระบบ',
-    description: 'จำลองจำนวนการทำงานและวิเคราะห์โควต้าฟรีของ Cloud Firestore และ Realtime Database ตามสถานการณ์จำลอง',
+    description: 'ติดตามจำนวนการทำงานและวิเคราะห์โควต้าฟรีของ Supabase (PostgreSQL & Storage) จากการใช้งานจริง',
     defaultRoles: ['admin', 'staff'],
     defaultAllowGuest: false,
     defaultEnabled: true,

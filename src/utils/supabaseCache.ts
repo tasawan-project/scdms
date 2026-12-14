@@ -1,12 +1,12 @@
 /**
- * Smart IndexedDB & TTL Cache + Request Deduplication Guard for Cloud Firestore
- * Helps eliminate redundant full-collection reads across page reloads, StrictMode double-mounts,
- * and excessive onSnapshot listener triggers without altering any database records.
+ * Smart IndexedDB & TTL Cache + Request Deduplication Guard for Supabase
+ * Helps eliminate redundant full-table reads across page reloads and StrictMode double-mounts
+ * without altering any database records.
  */
 
-const DB_NAME = 'smart_conduct_firestore_cache_v1';
+const DB_NAME = 'smart_conduct_supabase_cache_v1';
 const DB_VERSION = 1;
-const STORE_NAME = 'collections';
+const STORE_NAME = 'tables';
 
 export type CachedCollectionKey =
   | 'students'
@@ -24,7 +24,7 @@ export interface CachedPayload<T> {
   cachedAt: number;
 }
 
-// Default TTLs (in milliseconds) to minimize Firestore Read spikes while keeping data fresh
+// Default TTLs (in milliseconds) to minimize Supabase API read spikes while keeping data fresh
 export const CACHE_TTL_MS: Record<CachedCollectionKey, number> = {
   students: 15 * 60 * 1000, // 15 minutes
   conduct_logs: 15 * 60 * 1000, // 15 minutes
@@ -38,7 +38,7 @@ export const CACHE_TTL_MS: Record<CachedCollectionKey, number> = {
 
 export const MANUAL_SYNC_COOLDOWN_MS = 15 * 1000; // 15s cooldown against rapid repeated clicks
 
-const LAST_FULL_SYNC_KEY = 'conduct_last_cloud_sync_at';
+const LAST_FULL_SYNC_KEY = 'conduct_last_supabase_sync_at';
 
 // In-memory request deduplication map (prevents React StrictMode / concurrent duplicate reads)
 const inflightRequests = new Map<string, Promise<any>>();

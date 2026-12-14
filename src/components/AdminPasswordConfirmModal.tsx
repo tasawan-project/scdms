@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { AppUser } from '../types';
-import { DEFAULT_ADMIN_USER } from '../firebase';
+import { DEFAULT_ADMIN_USER } from '../supabase';
 import {
   ShieldAlert,
   Lock,

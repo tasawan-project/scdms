@@ -1,24 +1,26 @@
 /**
  * Actual System Usage Tracker & Real Quota Analysis
- * ดึงข้อมูลจริงจากการใช้งาน Cloud Firestore และคำนวณสถิติตามการทำงานจริง
+ * ดึงข้อมูลจริงจากการใช้งาน Supabase และคำนวณสถิติตามการทำงานจริง
  */
 
 import { Student, ConductLog, AppUser, StandardConductBehavior, StudentAccessGrant } from '../types';
 import { calculateStudentGrade } from './conductLogic';
 
-export const FIRESTORE_FREE_TIER = {
+export const SUPABASE_FREE_TIER = {
   DAILY_READS_LIMIT: 50000,
   DAILY_WRITES_LIMIT: 20000,
   DAILY_DELETES_LIMIT: 20000,
-  STORAGE_BYTES_LIMIT: 1024 * 1024 * 1024, // 1 GiB (1,024 MB)
+  DATABASE_BYTES_LIMIT: 500 * 1024 * 1024, // 500 MB (Supabase Free Plan DB)
+  DATABASE_MB_LIMIT: 500,
+  STORAGE_BYTES_LIMIT: 1024 * 1024 * 1024, // 1 GB (Supabase Free Plan Storage)
   STORAGE_MB_LIMIT: 1024,
-  MONTHLY_EGRESS_BYTES_LIMIT: 10 * 1024 * 1024 * 1024, // 10 GiB
-  MONTHLY_EGRESS_MB_LIMIT: 10240,
+  MONTHLY_EGRESS_BYTES_LIMIT: 5 * 1024 * 1024 * 1024, // 5 GB
+  MONTHLY_EGRESS_MB_LIMIT: 5120,
 };
 
-export const RTDB_FREE_TIER = {
-  SIMULTANEOUS_CONNECTIONS_LIMIT: 100,
-  MONTHLY_DOWNLOAD_GB_LIMIT: 10,
+export const SUPABASE_REALTIME_FREE_TIER = {
+  SIMULTANEOUS_CONNECTIONS_LIMIT: 200,
+  MONTHLY_DOWNLOAD_GB_LIMIT: 5,
   STORAGE_GB_LIMIT: 1
 };
 
@@ -104,7 +106,7 @@ export function getStoredOperationLogs(limit: number = 50): RealOperationRecord[
 }
 
 /**
- * Record a real Firestore operation (Read, Write, Delete)
+ * Record a real Supabase operation (Read, Write, Delete)
  */
 export function recordRealOperation(
   type: 'READ' | 'WRITE' | 'DELETE',
@@ -186,7 +188,7 @@ export function recordRealOperation(
 
 /**
  * Calculate actual database storage size in bytes and megabytes
- * Analyzes the serialized JSON size of real records plus Firestore metadata overhead
+ * Analyzes the serialized JSON size of real records plus PostgreSQL row overhead
  */
 export function calculateRealDatabaseSize(
   students: Student[],
@@ -204,7 +206,7 @@ export function calculateRealDatabaseSize(
   totalMb: number;
   totalDocs: number;
 } {
-  // Approximate document overhead in Firestore is ~100 bytes per document for index and metadata
+  // Approximate row overhead in Supabase PostgreSQL is ~100 bytes per row for index and metadata
   const DOC_OVERHEAD = 100;
 
   const studentsStr = JSON.stringify(students);
@@ -318,7 +320,7 @@ export function computeRealHourlyStats(
       readsCount: hourlyReads[h] || 0,
       writesCount: hourlyWrites[h] || 0,
       deletesCount: hourlyDeletes[h] || 0,
-      readsLimit: FIRESTORE_FREE_TIER.DAILY_READS_LIMIT,
+      readsLimit: SUPABASE_FREE_TIER.DAILY_READS_LIMIT,
       isPeak: maxActivity > 0 && act === maxActivity
     });
   }
@@ -406,8 +408,8 @@ export function computeRealDailyStats(
       readsCount: reads,
       writesCount: writes,
       deletesCount: deletes,
-      readsPercent: +((reads / FIRESTORE_FREE_TIER.DAILY_READS_LIMIT) * 100).toFixed(2),
-      writesPercent: +((writes / FIRESTORE_FREE_TIER.DAILY_WRITES_LIMIT) * 100).toFixed(2),
+      readsPercent: +((reads / SUPABASE_FREE_TIER.DAILY_READS_LIMIT) * 100).toFixed(2),
+      writesPercent: +((writes / SUPABASE_FREE_TIER.DAILY_WRITES_LIMIT) * 100).toFixed(2),
       isToday: dateStr === todayStr
     });
   }

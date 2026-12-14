@@ -19,7 +19,6 @@ import {
   Dormitory
 } from './types';
 import {
-  db,
   saveStudentToDb,
   batchSaveStudents,
   batchRecordConductLogsTransaction,
@@ -78,18 +77,18 @@ import {
   onQuotaExceeded,
   getLatestQuotaExceededInfo,
   clearLatestQuotaExceededInfo,
-  testFirestoreConnection,
+  testSupabaseConnection,
   QuotaExceededInfo,
   getLocalCachedBehaviors,
   setLocalCachedBehaviors
-} from './firebase';
+} from './supabase';
 import {
   setCachedCollection,
   getLastCloudSyncTime,
   setLastCloudSyncTime,
   MANUAL_SYNC_COOLDOWN_MS,
   clearAllSmartCache
-} from './utils/firestoreCache';
+} from './utils/supabaseCache';
 import { Navbar } from './components/Navbar';
 import { Sidebar } from './components/Sidebar';
 import { HomeLandingView } from './components/HomeLandingView';
@@ -301,7 +300,7 @@ export default function App() {
   const [showAddStudentModal, setShowAddStudentModal] = useState<boolean>(false);
   const [editingStudent, setEditingStudent] = useState<Student | null>(null);
 
-  // Helper: Hydrate full workspace using Smart Cache (or force refresh from Firestore once)
+  // Helper: Hydrate full workspace using Smart Cache (or force refresh from Supabase once)
   const hydrateWorkspace = React.useCallback(async (forceRefresh: boolean = false) => {
     setIsSyncingCloud(true);
     try {
@@ -397,7 +396,7 @@ export default function App() {
     return { synced: true };
   }, [currentUser, studentGrant, hydrateWorkspace]);
 
-  // Global listener for Firestore Quota Exceeded events -> auto-display offline explanation popup
+  // Global listener for Supabase Quota/Rate-Limit events -> auto-display offline explanation popup
   useEffect(() => {
     const existing = getLatestQuotaExceededInfo();
     if (existing) {
@@ -421,7 +420,7 @@ export default function App() {
   const handleRetryQuotaConnection = React.useCallback(async () => {
     setIsRetryingConnection(true);
     try {
-      const res = await testFirestoreConnection();
+      const res = await testSupabaseConnection();
       if (res.connected) {
         clearLatestQuotaExceededInfo();
         setQuotaExceeded(false);
@@ -538,7 +537,7 @@ export default function App() {
     }
   }, [currentUser, studentGrant, systemSettings.requireLoginBeforeAccess, hydrateWorkspace]);
 
-  // 1C. Sync Optimistic UI state changes back to local IndexedDB Smart Cache (0 Firestore Reads!)
+  // 1C. Sync Optimistic UI state changes back to local IndexedDB Smart Cache (0 Supabase Reads!)
   useEffect(() => {
     if (!currentUser || !studentsLoaded || !logsLoaded || !fullHydratedRef.current) return;
     const timer = setTimeout(() => {
@@ -631,7 +630,7 @@ export default function App() {
       return [finalLog, ...filtered];
     });
 
-    // 2. บันทึกลง Firestore Transaction แบบเบื้องหลัง
+    // 2. บันทึกลง Supabase แบบเบื้องหลัง
     try {
       await recordConductLogTransaction(finalLog, updatedStudent);
     } catch (err: any) {
@@ -1272,7 +1271,7 @@ export default function App() {
     return res;
   };
 
-  // (Automatic background conduct audit on page load removed to prevent unnecessary Firestore read/write spikes; use DatabaseSettings manual tool instead.)
+  // (Automatic background conduct audit on page load removed to prevent unnecessary Supabase read/write spikes; use DatabaseSettings manual tool instead.)
 
   // Student selection
   const handleSelectStudent = (studentId: string) => {
@@ -1301,7 +1300,7 @@ export default function App() {
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-4">
         <Loader2 className="w-10 h-10 text-indigo-600 animate-spin mb-3" />
-        <h2 className="text-lg font-bold text-slate-800">กำลังเชื่อมต่อฐานข้อมูล Firebase...</h2>
+        <h2 className="text-lg font-bold text-slate-800">กำลังเชื่อมต่อฐานข้อมูล Supabase...</h2>
         <p className="text-xs text-slate-500 mt-1">ระบบปรับปรุงคะแนนความประพฤตินักเรียน</p>
       </div>
     );
@@ -1334,7 +1333,7 @@ export default function App() {
             <div className="bg-rose-950/90 border border-rose-500/60 rounded-2xl px-4 py-2.5 text-rose-100 flex items-center justify-between gap-3 shadow-lg">
               <div className="flex items-center gap-2.5 text-xs">
                 <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0" />
-                <span>ระบบอยู่ในโหมดออฟไลน์ชั่วคราวเนื่องจากโควต้า Firestore รายวันเต็ม</span>
+                <span>ระบบอยู่ในโหมดออฟไลน์ชั่วคราวเนื่องจากเกินขีดจำกัดการใช้งาน Supabase</span>
               </div>
               <button
                 type="button"
@@ -1413,7 +1412,7 @@ export default function App() {
 
         {/* Main Content Area: Full width display on right side */}
         <main className="flex-1 w-full px-4 sm:px-6 lg:px-8 py-5 sm:py-6 pb-28 lg:pb-10 min-w-0">
-          {/* Firestore Daily Quota Notice Banner */}
+          {/* Supabase Quota / Rate Limit Notice Banner */}
           {quotaExceeded && (
             <div className="mb-5 bg-rose-50 border border-rose-200 rounded-2xl p-3.5 sm:p-4 text-rose-950 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs">
               <div className="flex items-start gap-3">
@@ -1422,10 +1421,10 @@ export default function App() {
                 </div>
                 <div className="text-xs sm:text-sm space-y-0.5">
                   <p className="font-bold text-rose-900">
-                    โควต้าการอ่านข้อมูล Firestore รายวันเต็มแล้ว (Free Tier Daily Read Limit)
+                    การเชื่อมต่อ Supabase ถึงขีดจำกัดการใช้งานชั่วคราว (Supabase Free Tier Limit)
                   </p>
                   <p className="text-rose-700 text-xs">
-                    ระบบกำลังแสดงข้อมูลจากแคชที่มีอยู่ โควต้าจะรีเซ็ตอัตโนมัติในวันถัดไป หรือตรวจสอบ/อัปเกรดแพ็กเกจได้ที่ Firebase Console
+                    ระบบกำลังแสดงข้อมูลจากแคชที่มีอยู่ สามารถตรวจสอบสถานะและแผนการใช้งานได้ที่ Supabase Dashboard
                   </p>
                 </div>
               </div>
@@ -1873,6 +1872,7 @@ export default function App() {
                   onAuditAndReconcileConduct={handleAuditAndReconcileConduct}
                   onResetToAdminOnly={handleResetDatabase}
                   onResetDatabase={handleResetDatabase}
+                  onRefreshWorkspace={() => hydrateWorkspace(true)}
                 />
               ) : currentView === 'SETTINGS_MENU_PERMISSIONS' ? (
                 <MenuPermissionsSettings
@@ -1971,7 +1971,7 @@ export default function App() {
               © {new Date().getFullYear()} {systemSettings.schoolNameTh || systemSettings.schoolName} — {systemSettings.appNameTh}
             </div>
             <div className="flex items-center gap-3 text-slate-400">
-              <span>ฐานข้อมูล Firebase Firestore</span>
+              <span>ฐานข้อมูล Supabase (PostgreSQL & Storage)</span>
               <span>•</span>
               <span>ระบบกิจการนักเรียน</span>
             </div>
@@ -2110,7 +2110,7 @@ export default function App() {
         />
       )}
 
-      {/* 8. Firestore Quota Exceeded Offline Alert Popup */}
+      {/* 8. Supabase Quota / Limit Offline Alert Popup */}
       {quotaModalElement}
     </div>
   );

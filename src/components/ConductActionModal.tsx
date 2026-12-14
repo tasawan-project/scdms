@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Student, ConductLog, ConductType, StandardConductBehavior } from '../types';
 import { calculateDeduction, calculateAddition, calculateStudentGrade } from '../utils/conductLogic';
 import { formatThaiDate } from '../utils/thaiDate';
-import { fetchStandardBehaviors, saveStandardBehavior, getLocalCachedBehaviors } from '../firebase';
+import { fetchStandardBehaviors, saveStandardBehavior, getLocalCachedBehaviors } from '../supabase';
 import { StudentAvatar } from './StudentAvatar';
 import { ThaiDatePicker } from './ThaiDatePicker';
 import confetti from 'canvas-confetti';

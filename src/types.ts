@@ -103,10 +103,10 @@ export interface ConductLog {
 }
 
 /**
- * หัวข้อหรือพฤติกรรมมาตรฐานที่บันทึกในฐานข้อมูล (Firestore)
+ * หัวข้อหรือพฤติกรรมมาตรฐานที่บันทึกในฐานข้อมูล (Supabase)
  */
 export interface StandardConductBehavior {
-  id: string; // ID เอกสารใน Firestore
+  id: string; // ID เอกสารใน Supabase
   title: string; // หัวข้อหรือชื่อพฤติกรรมมาตรฐาน เช่น "มาสาย / ไม่เข้าแถว"
   type: ConductType; // 'DEDUCT' (หักคะแนน) หรือ 'ADD' (เพิ่มคะแนน)
   points: number; // จำนวนคะแนน เช่น 5, 10, 15

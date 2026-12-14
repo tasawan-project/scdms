@@ -1,6 +1,6 @@
 /**
  * Image processing utilities for student photos and general media
- * Handles client-side compression to optimize Firestore database storage
+ * Handles client-side compression to optimize Supabase Storage bandwidth and capacity
  */
 
 export interface CompressionResult {
@@ -51,7 +51,7 @@ export function extractStudentIdFromFilename(filename: string): string {
 
 /**
  * Client-side utility to resize & compress image file to JPEG data URL
- * Defaults to 320x380 px, 0.8 JPEG quality (~15-30 KB), saving 90-98% Firestore storage
+ * Defaults to 320x380 px, 0.8 JPEG quality (~15-30 KB), saving 90-98% Supabase Storage usage
  */
 export async function compressStudentImageFile(
   file: File,

@@ -6,8 +6,8 @@ import {
   StandardConductBehavior
 } from '../types';
 import {
-  FIRESTORE_FREE_TIER,
-  RTDB_FREE_TIER,
+  SUPABASE_FREE_TIER,
+  SUPABASE_REALTIME_FREE_TIER,
   calculateRealDatabaseSize,
   computeRealHourlyStats,
   computeRealDailyStats,
@@ -72,7 +72,7 @@ interface SystemUsageStatsSettingsProps {
 }
 
 type TableTimeframe = 'HOURLY' | 'DAILY' | 'WEEKLY' | 'MONTHLY';
-type ChartType = 'HOURLY_READS' | 'OPERATIONS_BREAKDOWN' | 'CONDUCT_ACTIVITY' | 'RTDB_COMPARE';
+type ChartType = 'HOURLY_READS' | 'OPERATIONS_BREAKDOWN' | 'CONDUCT_ACTIVITY' | 'REALTIME_COMPARE';
 
 export const SystemUsageStatsSettings: React.FC<SystemUsageStatsSettingsProps> = ({
   currentUser,
@@ -120,10 +120,10 @@ export const SystemUsageStatsSettings: React.FC<SystemUsageStatsSettingsProps> =
   const totalWritesToday = Math.max(todaySummary.writes, todaySummary.conductLogsRecorded * 2);
   const totalDeletesToday = todaySummary.deletes;
 
-  const readsPercent = +((totalReadsToday / FIRESTORE_FREE_TIER.DAILY_READS_LIMIT) * 100).toFixed(2);
-  const writesPercent = +((totalWritesToday / FIRESTORE_FREE_TIER.DAILY_WRITES_LIMIT) * 100).toFixed(2);
-  const deletesPercent = +((totalDeletesToday / FIRESTORE_FREE_TIER.DAILY_DELETES_LIMIT) * 100).toFixed(2);
-  const storagePercent = +((dbStorage.totalMb / FIRESTORE_FREE_TIER.STORAGE_MB_LIMIT) * 100).toFixed(2);
+  const readsPercent = +((totalReadsToday / SUPABASE_FREE_TIER.DAILY_READS_LIMIT) * 100).toFixed(2);
+  const writesPercent = +((totalWritesToday / SUPABASE_FREE_TIER.DAILY_WRITES_LIMIT) * 100).toFixed(2);
+  const deletesPercent = +((totalDeletesToday / SUPABASE_FREE_TIER.DAILY_DELETES_LIMIT) * 100).toFixed(2);
+  const storagePercent = +((dbStorage.totalMb / SUPABASE_FREE_TIER.DATABASE_MB_LIMIT) * 100).toFixed(2);
 
   // Status for Quota
   const getQuotaBadge = (pct: number) => {
@@ -261,7 +261,7 @@ export const SystemUsageStatsSettings: React.FC<SystemUsageStatsSettingsProps> =
               </span>
             </div>
             <p className="text-sm text-slate-600 mt-1">
-              ดึงข้อมูลจริงจากการทำงานของ Cloud Firestore และประวัติในระบบทั้งหมด ไม่ใช่การจำลอง เปรียบเทียบกับโควต้าฟรี (Spark Plan)
+              ดึงข้อมูลจริงจากการทำงานของ Supabase (PostgreSQL & Storage) และประวัติในระบบทั้งหมด เปรียบเทียบกับโควต้าฟรี (Supabase Free Plan)
             </p>
           </div>
         </div>
@@ -289,11 +289,11 @@ export const SystemUsageStatsSettings: React.FC<SystemUsageStatsSettingsProps> =
 
       {/* 2. Top Metric Cards - Real Operations & Free Quota */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Firestore Reads */}
+        {/* Supabase Reads */}
         <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Firestore Reads วันนี้</span>
+              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Supabase Reads วันนี้</span>
               <span className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full border ${readsBadge.color}`}>
                 <readsBadge.icon className="w-3 h-3" />
                 {readsBadge.label}
@@ -301,10 +301,10 @@ export const SystemUsageStatsSettings: React.FC<SystemUsageStatsSettingsProps> =
             </div>
             <div className="mt-2 flex items-baseline gap-2">
               <span className="text-2xl font-bold text-slate-900">{totalReadsToday.toLocaleString()}</span>
-              <span className="text-xs text-slate-500">/ 50,000 ครั้ง/วัน</span>
+              <span className="text-xs text-slate-500">/ ไม่จำกัด API Requests</span>
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              โควต้าคงเหลือวันนี้: <span className="font-semibold text-emerald-600">{(FIRESTORE_FREE_TIER.DAILY_READS_LIMIT - totalReadsToday).toLocaleString()}</span> ครั้ง
+              เทียบเกณฑ์ติดตาม: <span className="font-semibold text-emerald-600">{(SUPABASE_FREE_TIER.DAILY_READS_LIMIT - totalReadsToday).toLocaleString()}</span> ครั้ง
             </p>
           </div>
           <div className="mt-3">
@@ -317,17 +317,17 @@ export const SystemUsageStatsSettings: React.FC<SystemUsageStatsSettingsProps> =
               ></div>
             </div>
             <div className="flex justify-between items-center text-[11px] text-slate-500 mt-1">
-              <span>ใช้ไป {readsPercent}%</span>
-              <span>Spark Plan ฟรี</span>
+              <span>เทียบเกณฑ์ {readsPercent}%</span>
+              <span>Supabase Free Plan</span>
             </div>
           </div>
         </div>
 
-        {/* Firestore Writes */}
+        {/* Supabase Writes */}
         <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Firestore Writes วันนี้</span>
+              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Supabase Writes วันนี้</span>
               <span className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full border ${writesBadge.color}`}>
                 <writesBadge.icon className="w-3 h-3" />
                 {writesBadge.label}
@@ -335,10 +335,10 @@ export const SystemUsageStatsSettings: React.FC<SystemUsageStatsSettingsProps> =
             </div>
             <div className="mt-2 flex items-baseline gap-2">
               <span className="text-2xl font-bold text-slate-900">{totalWritesToday.toLocaleString()}</span>
-              <span className="text-xs text-slate-500">/ 20,000 ครั้ง/วัน</span>
+              <span className="text-xs text-slate-500">/ ไม่จำกัด API Requests</span>
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              โควต้าคงเหลือ: <span className="font-semibold text-emerald-600">{(FIRESTORE_FREE_TIER.DAILY_WRITES_LIMIT - totalWritesToday).toLocaleString()}</span> ครั้ง
+              เทียบเกณฑ์ติดตาม: <span className="font-semibold text-emerald-600">{(SUPABASE_FREE_TIER.DAILY_WRITES_LIMIT - totalWritesToday).toLocaleString()}</span> ครั้ง
             </p>
           </div>
           <div className="mt-3">
@@ -351,8 +351,8 @@ export const SystemUsageStatsSettings: React.FC<SystemUsageStatsSettingsProps> =
               ></div>
             </div>
             <div className="flex justify-between items-center text-[11px] text-slate-500 mt-1">
-              <span>ใช้ไป {writesPercent}%</span>
-              <span>Spark Plan ฟรี</span>
+              <span>เทียบเกณฑ์ {writesPercent}%</span>
+              <span>Supabase Free Plan</span>
             </div>
           </div>
         </div>
@@ -361,18 +361,18 @@ export const SystemUsageStatsSettings: React.FC<SystemUsageStatsSettingsProps> =
         <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">พื้นที่จัดเก็บจริง (Storage)</span>
+              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">พื้นที่ฐานข้อมูล (PostgreSQL)</span>
               <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
                 <HardDrive className="w-3 h-3" />
-                {dbStorage.totalDocs.toLocaleString()} เอกสาร
+                {dbStorage.totalDocs.toLocaleString()} แถว
               </span>
             </div>
             <div className="mt-2 flex items-baseline gap-2">
               <span className="text-2xl font-bold text-slate-900">{dbStorage.totalMb} MB</span>
-              <span className="text-xs text-slate-500">/ 1,024 MB (1 GB)</span>
+              <span className="text-xs text-slate-500">/ 500 MB (Free DB)</span>
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              นักเรียน {students.length} คน, ประวัติ {conductLogs.length} รายการ
+              นักเรียน {students.length} คน, ประวัติ {conductLogs.length} รายการ (รูปภาพเก็บใน Storage 1 GB)
             </p>
           </div>
           <div className="mt-3">
@@ -384,32 +384,32 @@ export const SystemUsageStatsSettings: React.FC<SystemUsageStatsSettingsProps> =
             </div>
             <div className="flex justify-between items-center text-[11px] text-slate-500 mt-1">
               <span>ใช้ไป {storagePercent}%</span>
-              <span>เหลืออีก {(1024 - dbStorage.totalMb).toFixed(1)} MB</span>
+              <span>เหลืออีก {(SUPABASE_FREE_TIER.DATABASE_MB_LIMIT - dbStorage.totalMb).toFixed(1)} MB</span>
             </div>
           </div>
         </div>
 
-        {/* Realtime Database Comparison */}
+        {/* Supabase Storage & Egress Info */}
         <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">เทียบขีดจำกัด Realtime DB</span>
-              <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Supabase Storage & Realtime</span>
+              <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
                 <Wifi className="w-3 h-3" />
-                RTDB Limit
+                200 Connections
               </span>
             </div>
             <div className="mt-2 flex items-baseline gap-2">
-              <span className="text-2xl font-bold text-slate-900">1 - 5</span>
-              <span className="text-xs text-slate-500">/ 100 Connections</span>
+              <span className="text-2xl font-bold text-slate-900">1 GB</span>
+              <span className="text-xs text-slate-500">Storage / 5 GB Egress</span>
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              ดาวน์โหลดจริงต่อเดือน: <span className="font-semibold text-slate-700">&lt; 0.1 GB</span> / 10 GB
+              การเชื่อมต่อพร้อมกันสูงสุด: <span className="font-semibold text-slate-700">{SUPABASE_REALTIME_FREE_TIER.SIMULTANEOUS_CONNECTIONS_LIMIT}</span> Connections
             </p>
           </div>
           <div className="mt-3 bg-slate-50 p-2 rounded-lg border border-slate-100 text-[11px] text-slate-600 flex items-center justify-between">
             <span>สถาปัตยกรรมระบบ:</span>
-            <span className="font-semibold text-emerald-700">Cloud Firestore (เสถียร)</span>
+            <span className="font-semibold text-emerald-700">Supabase PostgreSQL + Storage</span>
           </div>
         </div>
       </div>
@@ -520,14 +520,14 @@ export const SystemUsageStatsSettings: React.FC<SystemUsageStatsSettingsProps> =
             </button>
             <button
               type="button"
-              onClick={() => setChartType('RTDB_COMPARE')}
+              onClick={() => setChartType('REALTIME_COMPARE')}
               className={`px-3 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
-                chartType === 'RTDB_COMPARE'
+                chartType === 'REALTIME_COMPARE'
                   ? 'bg-white text-indigo-700 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              เทียบเพดาน Realtime DB
+              เทียบเพดาน Supabase Connections
             </button>
           </div>
         </div>
@@ -608,7 +608,7 @@ export const SystemUsageStatsSettings: React.FC<SystemUsageStatsSettingsProps> =
               <LineChart data={hourlyData} margin={{ top: 10, right: 30, left: 0, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
                 <XAxis dataKey="timeLabel" stroke="#94a3b8" fontSize={11} tickLine={false} />
-                <YAxis stroke="#94a3b8" fontSize={11} tickLine={false} domain={[0, 110]} />
+                <YAxis stroke="#94a3b8" fontSize={11} tickLine={false} domain={[0, 210]} />
                 <Tooltip
                   formatter={(value: any) => [`${value} connections`, 'การเชื่อมต่อพร้อมกัน']}
                   labelFormatter={(label) => `ช่วงเวลา ${label} น.`}
@@ -616,10 +616,10 @@ export const SystemUsageStatsSettings: React.FC<SystemUsageStatsSettingsProps> =
                 />
                 <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '8px' }} />
                 <ReferenceLine
-                  y={100}
+                  y={200}
                   stroke="#ef4444"
                   strokeDasharray="5 5"
-                  label={{ value: 'เพดาน RTDB (100 Simultaneous Connections)', fill: '#ef4444', fontSize: 11, position: 'insideTopRight' }}
+                  label={{ value: 'เพดาน Supabase Free (200 Concurrent Connections)', fill: '#ef4444', fontSize: 11, position: 'insideTopRight' }}
                 />
                 <Line
                   type="monotone"
@@ -992,7 +992,7 @@ export const SystemUsageStatsSettings: React.FC<SystemUsageStatsSettingsProps> =
         <div className="space-y-1">
           <div className="font-bold text-emerald-950">ความคุ้มค่าและสถานะค่าใช้จ่าย: ไม่มีค่าใช้จ่าย (0 บาท) ตราบใดที่ไม่เกินโควต้าฟรี</div>
           <p className="text-emerald-800 leading-relaxed">
-            ระบบของโรงเรียนทำงานอยู่ภายใต้ <strong>Cloud Firestore Spark Plan (Free Tier)</strong> ซึ่งให้สิทธิ์อ่านข้อมูลฟรีวันละ 50,000 ครั้ง และเขียนข้อมูลฟรีวันละ 20,000 ครั้ง ซึ่งเพียงพอต่อการใช้งานสำหรับโรงเรียนขนาดใหญ่ อีกทั้งระบบได้เปิดใช้ <code>persistentLocalCache</code> เพื่อให้เครื่องผู้ใช้แคชข้อมูลไว้ ไม่ต้องเรียกซ้ำ จึงประหยัดโควต้าได้อย่างมหาศาล
+            ระบบของโรงเรียนทำงานอยู่ภายใต้ <strong>Supabase Free Plan (PostgreSQL & Storage)</strong> ซึ่งให้สิทธิ์พื้นที่ฐานข้อมูลฟรี 500 MB, พื้นที่เก็บรูปภาพ Supabase Storage ฟรี 1 GB, Bandwidth Egress 5 GB/เดือน และไม่จำกัดจำนวน API Requests อีกทั้งระบบได้เปิดใช้ <code>Smart IndexedDB Cache</code> เพื่อให้เครื่องผู้ใช้แคชข้อมูลไว้ ลดการดึงซ้ำซ้อน จึงประหยัด Bandwidth ได้อย่างมหาศาล
           </p>
         </div>
       </div>

@@ -14,7 +14,7 @@ import {
   ChevronDown,
   ChevronUp
 } from 'lucide-react';
-import { QuotaExceededInfo } from '../firebase';
+import { QuotaExceededInfo, getSupabaseDashboardUrl } from '../supabase';
 
 interface QuotaExceededModalProps {
   isOpen: boolean;
@@ -25,10 +25,10 @@ interface QuotaExceededModalProps {
 }
 
 const QUOTA_TYPE_LABELS: Record<QuotaExceededInfo['quotaType'], string> = {
-  READ: 'โควต้าการอ่านข้อมูลรายวัน (Daily Read Units)',
-  WRITE: 'โควต้าการบันทึกข้อมูลรายวัน (Daily Write Units)',
-  DELETE: 'โควต้าการลบข้อมูลรายวัน (Daily Delete Units)',
-  GENERAL: 'โควต้าการใช้งาน Cloud Firestore รายวัน (Spark Plan)'
+  READ: 'ขีดจำกัดการอ่านข้อมูล Supabase (API Read / Rate Limit)',
+  WRITE: 'ขีดจำกัดการบันทึกข้อมูล Supabase (API Write / Storage Limit)',
+  DELETE: 'ขีดจำกัดการลบข้อมูล Supabase (API Delete Limit)',
+  GENERAL: 'ขีดจำกัดการใช้งาน Supabase (Supabase Free Plan)'
 };
 
 export const QuotaExceededModal: React.FC<QuotaExceededModalProps> = ({
@@ -56,11 +56,8 @@ export const QuotaExceededModal: React.FC<QuotaExceededModalProps> = ({
     ? QUOTA_TYPE_LABELS[info.quotaType]
     : QUOTA_TYPE_LABELS.READ;
 
-  const upgradeUrl =
-    info?.upgradeUrl ||
-    'https://console.firebase.google.com/project/gen-lang-client-0777093391/firestore/databases/ai-studio-smartconductscor-4396ee42-1c9a-4d27-9a07-793753d38de1/data?openUpgradeDialog=true';
-  const pricingUrl =
-    info?.pricingUrl || 'https://firebase.google.com/pricing#cloud-firestore';
+  const upgradeUrl = info?.upgradeUrl || getSupabaseDashboardUrl();
+  const pricingUrl = info?.pricingUrl || 'https://supabase.com/pricing';
 
   return (
     <div
@@ -79,16 +76,16 @@ export const QuotaExceededModal: React.FC<QuotaExceededModalProps> = ({
             <div>
               <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/20 text-[11px] font-bold tracking-wide mb-1.5">
                 <AlertTriangle className="w-3.5 h-3.5" />
-                <span>ตรวจพบสถานะออฟไลน์จากโควต้าฐานข้อมูลเต็ม</span>
+                <span>ตรวจพบสถานะออฟไลน์หรือขีดจำกัดการใช้งาน Supabase</span>
               </div>
               <h2
                 id="quota-exceeded-modal-title"
                 className="text-lg sm:text-xl font-black leading-snug"
               >
-                สาเหตุที่ระบบออฟไลน์: โควต้า Firestore รายวันเต็มแล้ว
+                สาเหตุที่ระบบออฟไลน์: การเชื่อมต่อ Supabase ชั่วคราวหรือโควต้าเต็ม
               </h2>
               <p className="text-xs sm:text-sm text-rose-100 mt-1">
-                ไม่ได้เกิดจากเซิร์ฟเวอร์ล่มหรือข้อมูลสูญหาย ข้อมูลทั้งหมดยังคงปลอดภัยบน Cloud
+                ข้อมูลทั้งหมดยังคงปลอดภัยใน Supabase PostgreSQL และ Supabase Storage
               </p>
             </div>
           </div>
@@ -118,7 +115,7 @@ export const QuotaExceededModal: React.FC<QuotaExceededModalProps> = ({
               <div className="bg-white rounded-xl p-2.5 border border-rose-100">
                 <div className="text-slate-500 font-medium">คำสั่งที่ระบบกำลังทำงาน</div>
                 <div className="font-bold text-slate-900 mt-0.5">
-                  {info?.operation || 'ซิงค์ข้อมูลจาก Cloud Firestore'}
+                  {info?.operation || 'ซิงค์ข้อมูลจาก Supabase'}
                 </div>
               </div>
             </div>
@@ -133,7 +130,7 @@ export const QuotaExceededModal: React.FC<QuotaExceededModalProps> = ({
                   onClick={() => setShowRawError((prev) => !prev)}
                   className="inline-flex items-center gap-1 font-bold text-rose-800 hover:text-rose-950 underline cursor-pointer"
                 >
-                  <span>{showRawError ? 'ซ่อนข้อความจากระบบ' : 'ดูข้อความ Error จาก Firebase'}</span>
+                  <span>{showRawError ? 'ซ่อนข้อความจากระบบ' : 'ดูข้อความ Error จาก Supabase'}</span>
                   {showRawError ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                 </button>
               )}
@@ -156,7 +153,7 @@ export const QuotaExceededModal: React.FC<QuotaExceededModalProps> = ({
               </p>
               <p className="text-emerald-800 text-xs leading-relaxed">
                 คุณยังสามารถเปิดดูรายชื่อนักเรียน คะแนนความประพฤติ และประวัติที่ซิงค์ไว้ก่อนหน้านี้ได้โดยไม่กระทบข้อมูลในฐานข้อมูล
-                โดยโควต้าฟรี (Spark Plan - Enterprise Edition) จะ <strong>รีเซ็ตอัตโนมัติในวันถัดไป</strong>
+                หากเป็นข้อจำกัด Rate Limit ชั่วคราวบน <strong>Supabase Free Plan</strong> ระบบจะกลับมาเชื่อมต่อได้ในไม่ช้า
               </p>
             </div>
           </div>
@@ -164,7 +161,7 @@ export const QuotaExceededModal: React.FC<QuotaExceededModalProps> = ({
           {/* 3 Common Causes */}
           <div className="space-y-2.5">
             <h3 className="text-sm font-black text-slate-900">
-              สาเหตุที่พบบ่อยซึ่งทำให้โควต้า Firestore เต็มเร็ว
+              สาเหตุที่พบบ่อยซึ่งทำให้เกิดข้อจำกัดการใช้งาน Supabase
             </h3>
             <div className="grid grid-cols-1 gap-2.5 text-xs">
               <div className="flex items-start gap-3 p-3 rounded-2xl bg-slate-50 border border-slate-200/80">
@@ -187,10 +184,10 @@ export const QuotaExceededModal: React.FC<QuotaExceededModalProps> = ({
                 </div>
                 <div>
                   <p className="font-bold text-slate-900">
-                    2. การใช้งานหลายอุปกรณ์พร้อมกันหรือดึงข้อมูลทั้ง Collection ขนาดใหญ่
+                    2. การใช้งานหลายอุปกรณ์พร้อมกันหรืออัปโหลดรูปจำนวนมากในคราวเดียว
                   </p>
                   <p className="text-slate-600 mt-0.5 leading-relaxed">
-                    ทุกครั้งที่เปิดโหลดข้อมูลใหม่ทั้งโรงเรียน ระบบจะนับยอด Read ตามจำนวนเอกสารทั้งหมดที่ส่งกลับมา
+                    แผนฟรีของ Supabase จำกัดพื้นที่ฐานข้อมูล PostgreSQL 500 MB, File Storage 1 GB และ Egress 5 GB/เดือน
                   </p>
                 </div>
               </div>
@@ -201,10 +198,10 @@ export const QuotaExceededModal: React.FC<QuotaExceededModalProps> = ({
                 </div>
                 <div>
                   <p className="font-bold text-slate-900">
-                    3. เปิดหน้าเว็บ Firebase / Google Cloud Firestore Console ทิ้งไว้
+                    3. โปรเจกต์ Supabase ถูก Pause ชั่วคราวเมื่อไม่มีการใช้งานเกิน 7 วัน
                   </p>
                   <p className="text-slate-600 mt-0.5 leading-relaxed">
-                    หน้าจัดการเอกสารใน Firebase Console ก็นับยอด Read ทุกครั้งที่เปิดดู กดเลื่อนดูเอกสาร หรือรีเฟรชรายการ (แนะนำให้ปิดแท็บ Console เมื่อไม่ได้ใช้งาน)
+                    ในแผนฟรีของ Supabase หากไม่มีการเชื่อมต่อเกิน 7 วัน ระบบจะพักฐานข้อมูลไว้ชั่วคราว สามารถเข้าไปกด Restore Project ใน Supabase Dashboard ได้ทันที
                   </p>
                 </div>
               </div>
@@ -219,9 +216,9 @@ export const QuotaExceededModal: React.FC<QuotaExceededModalProps> = ({
               href={upgradeUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs transition-colors"
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition-colors"
             >
-              <span>อัปเกรดแพ็กเกจใน Firebase Console</span>
+              <span>เปิด Supabase Dashboard</span>
               <ExternalLink className="w-3.5 h-3.5" />
             </a>
             <a
@@ -230,7 +227,7 @@ export const QuotaExceededModal: React.FC<QuotaExceededModalProps> = ({
               rel="noopener noreferrer"
               className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-bold transition-colors"
             >
-              <span>ดูรายละเอียดโควต้า Spark Plan</span>
+              <span>ดูรายละเอียดแผน Supabase</span>
               <ExternalLink className="w-3.5 h-3.5" />
             </a>
           </div>
