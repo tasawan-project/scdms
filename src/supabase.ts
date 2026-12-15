@@ -25,6 +25,9 @@ import {
 } from './utils/supabaseCache';
 
 export const DEFAULT_SUPABASE_OWNER_EMAIL = 'tasawan@pcccr.ac.th';
+export const DEFAULT_SUPABASE_URL = 'https://xnxhrtrpkvlrtbtspweh.supabase.co';
+export const DEFAULT_SUPABASE_ANON_KEY =
+  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhueGhydHJwa3ZscnRidHNwd2VoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTcyMDU3MDQsImV4cCI6MjExMjc4MTcwNH0.hIZ9_Mc2kykUVxLJO14-vdNaHAgYN_HfEkMaVBWYaHU';
 const RUNTIME_CONFIG_STORAGE_KEY = 'supabase_runtime_config_v1';
 
 export interface SupabaseRuntimeConfig {
@@ -49,19 +52,23 @@ export function getSupabaseRuntimeConfig(): SupabaseRuntimeConfig {
     const raw = localStorage.getItem(RUNTIME_CONFIG_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      return {
-        url: String(parsed?.url || '').trim().replace(/\/+$/, ''),
-        anonKey: String(parsed?.anonKey || '').trim(),
-        ownerEmail: String(parsed?.ownerEmail || DEFAULT_SUPABASE_OWNER_EMAIL).trim()
-      };
+      const customUrl = String(parsed?.url || '').trim().replace(/\/+$/, '');
+      const customKey = String(parsed?.anonKey || '').trim();
+      if (customUrl && customKey) {
+        return {
+          url: customUrl,
+          anonKey: customKey,
+          ownerEmail: String(parsed?.ownerEmail || DEFAULT_SUPABASE_OWNER_EMAIL).trim()
+        };
+      }
     }
   } catch {
     // ignore storage parse error
   }
 
   return {
-    url: envUrl.replace(/\/+$/, ''),
-    anonKey: envAnonKey,
+    url: (envUrl || DEFAULT_SUPABASE_URL).replace(/\/+$/, ''),
+    anonKey: envAnonKey || DEFAULT_SUPABASE_ANON_KEY,
     ownerEmail: DEFAULT_SUPABASE_OWNER_EMAIL
   };
 }
