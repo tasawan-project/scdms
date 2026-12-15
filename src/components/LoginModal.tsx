@@ -40,8 +40,14 @@ import {
   MinusCircle,
   PlusCircle,
   ChevronDown,
-  ChevronUp
+  ChevronUp,
+  Database
 } from 'lucide-react';
+import {
+  isSupabaseConfigured,
+  saveSupabaseRuntimeConfig,
+  testSupabaseConnection
+} from '../supabase';
 
 export interface LoginModalProps {
   isOpen?: boolean;
@@ -107,6 +113,54 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   // Log filter tab & expansion state for student conduct history table
   const [logFilterTab, setLogFilterTab] = useState<'ALL' | 'DEDUCT' | 'ADD'>('ALL');
   const [expandedLogIds, setExpandedLogIds] = useState<Set<string>>(new Set());
+
+  // Quick Supabase setup state when deployed without VITE_SUPABASE_* env vars
+  const supabaseReady = isSupabaseConfigured();
+  const [showQuickDbSetup, setShowQuickDbSetup] = useState(false);
+  const [quickSupabaseUrl, setQuickSupabaseUrl] = useState('');
+  const [quickSupabaseKey, setQuickSupabaseKey] = useState('');
+  const [quickDbStatus, setQuickDbStatus] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
+  const [isSavingQuickDb, setIsSavingQuickDb] = useState(false);
+
+  const handleQuickDbConnect = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const url = quickSupabaseUrl.trim();
+    const anonKey = quickSupabaseKey.trim();
+    if (!url.startsWith('https://') || !anonKey) {
+      setQuickDbStatus({
+        type: 'error',
+        text: 'กรุณากรอก Supabase URL (https://...) และ Anon Public Key ให้ครบถ้วน'
+      });
+      return;
+    }
+    setIsSavingQuickDb(true);
+    setQuickDbStatus(null);
+    try {
+      saveSupabaseRuntimeConfig({ url, anonKey });
+      const res = await testSupabaseConnection();
+      if (!res.connected) {
+        setQuickDbStatus({
+          type: 'error',
+          text: res.error || 'ไม่สามารถเชื่อมต่อ Supabase ได้ กรุณาตรวจสอบ URL และ Key'
+        });
+        setIsSavingQuickDb(false);
+        return;
+      }
+      setQuickDbStatus({
+        type: 'success',
+        text: 'เชื่อมต่อ Supabase สำเร็จ กำลังโหลดข้อมูล...'
+      });
+      setTimeout(() => {
+        window.location.reload();
+      }, 400);
+    } catch (err: any) {
+      setQuickDbStatus({
+        type: 'error',
+        text: err?.message || 'เกิดข้อผิดพลาดในการเชื่อมต่อ Supabase'
+      });
+      setIsSavingQuickDb(false);
+    }
+  };
 
   // Build behaviors list for resolving behavior titles and descriptions
   const allBehaviors = useMemo(() => {
@@ -505,6 +559,66 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   <span>{isSubmitting ? 'กำลังตรวจสอบสิทธิ์...' : 'เข้าสู่ระบบ'}</span>
                 </button>
               </form>
+
+              {!supabaseReady && (
+                <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-2xl space-y-2.5 text-xs">
+                  <div className="flex items-start gap-2 text-amber-900">
+                    <Database className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                    <div className="space-y-1 flex-1">
+                      <p className="font-bold">ยังไม่ได้เชื่อมต่อฐานข้อมูล Supabase ในเวอร์ชันนี้</p>
+                      <p className="text-[11px] text-amber-800 leading-relaxed">
+                        หากใช้งานบน GitHub Pages กรุณาเพิ่ม <code className="bg-amber-100 px-1 rounded">VITE_SUPABASE_URL</code> และ <code className="bg-amber-100 px-1 rounded">VITE_SUPABASE_ANON_KEY</code> ใน Repository Secrets แล้ว Deploy ใหม่ หรือเชื่อมต่อชั่วคราวบนเบราว์เซอร์นี้
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setShowQuickDbSetup(prev => !prev)}
+                        className="inline-flex items-center gap-1 font-bold text-indigo-700 hover:text-indigo-900 underline cursor-pointer pt-0.5"
+                      >
+                        <span>{showQuickDbSetup ? 'ซ่อนฟอร์มตั้งค่า Supabase' : 'ตั้งค่าเชื่อมต่อ Supabase ทันที'}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {showQuickDbSetup && (
+                    <form onSubmit={handleQuickDbConnect} className="space-y-2 pt-2 border-t border-amber-200/80">
+                      {quickDbStatus && (
+                        <div
+                          className={`p-2 rounded-lg text-[11px] font-semibold ${
+                            quickDbStatus.type === 'success'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-rose-100 text-rose-800'
+                          }`}
+                        >
+                          {quickDbStatus.text}
+                        </div>
+                      )}
+                      <input
+                        type="url"
+                        value={quickSupabaseUrl}
+                        onChange={e => setQuickSupabaseUrl(e.target.value)}
+                        placeholder="Supabase URL (เช่น https://xxxx.supabase.co)"
+                        className="w-full px-3 py-2 bg-white border border-amber-300 rounded-xl text-xs text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-indigo-500"
+                        required
+                      />
+                      <input
+                        type="password"
+                        value={quickSupabaseKey}
+                        onChange={e => setQuickSupabaseKey(e.target.value)}
+                        placeholder="Supabase Anon Public Key"
+                        className="w-full px-3 py-2 bg-white border border-amber-300 rounded-xl text-xs text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-indigo-500"
+                        required
+                      />
+                      <button
+                        type="submit"
+                        disabled={isSavingQuickDb}
+                        className="w-full py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-xl text-xs transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        {isSavingQuickDb ? 'กำลังเชื่อมต่อ...' : 'บันทึกและโหลดข้อมูลจาก Supabase'}
+                      </button>
+                    </form>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
