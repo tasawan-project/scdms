@@ -131,6 +131,8 @@ import { DormitoryManagementView } from './components/DormitoryManagementView';
 import { DormitoryStudentsView } from './components/DormitoryStudentsView';
 import { DEFAULT_DORMITORIES } from './utils/dormitoryLogic';
 import { QuotaExceededModal } from './components/QuotaExceededModal';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { Loader2, ShieldAlert, Building2 } from 'lucide-react';
 
 const getActiveReportTabFromView = (view: AppView): ConductReportTab => {
@@ -558,12 +560,13 @@ export default function App() {
       systemSettings.schoolNameTh || systemSettings.schoolName
     }`;
 
-    // Update favicon tab icon
-    const iconLinks = document.querySelectorAll("link[rel*='icon']");
-    if (iconLinks.length > 0) {
-      iconLinks.forEach((link) => {
-        (link as HTMLLinkElement).href = systemSettings.logoUrl || '/favicon.svg';
-      });
+    // Update favicon tab icon only when a custom school logo is configured,
+    // without overwriting PWA PNG icons or apple-touch-icon
+    if (systemSettings.logoUrl) {
+      const tabIconLink = document.querySelector("link[rel='icon'][type='image/svg+xml']");
+      if (tabIconLink) {
+        (tabIconLink as HTMLLinkElement).href = systemSettings.logoUrl;
+      }
     }
   }, [systemSettings]);
 
@@ -1363,7 +1366,12 @@ export default function App() {
           systemSettings={systemSettings}
         />
 
+        <div className="fixed top-4 right-4 z-40">
+          <PWAInstallButton variant="compact" />
+        </div>
+
         {quotaModalElement}
+        <OfflineIndicator />
       </div>
     );
   }
@@ -2112,6 +2120,7 @@ export default function App() {
 
       {/* 8. Supabase Quota / Limit Offline Alert Popup */}
       {quotaModalElement}
+      <OfflineIndicator />
     </div>
   );
 }

@@ -35,6 +35,7 @@ import {
   ClipboardCheck,
   Building2
 } from 'lucide-react';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface NavbarProps {
   currentUser: AppUser | null;
@@ -194,6 +195,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
               {/* 1.2 Right: User Login Menu / Profile Card (Desktop Only) & Mobile Menu Toggle */}
               <div className="flex items-center gap-2 flex-shrink-0">
+                <PWAInstallButton variant="compact" />
                 {/* Desktop User Profile / Login Box (Hidden on Mobile & Tablet) */}
                 <div className="hidden lg:flex items-center gap-2">
                   {isAuthenticated ? (

@@ -35,6 +35,7 @@ import {
   Building2,
   DoorOpen
 } from 'lucide-react';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface SidebarProps {
   currentUser: AppUser | null;
@@ -1123,7 +1124,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </nav>
 
       {/* 3. USER PROFILE & LOGOUT FOOTER */}
-      <div className="p-3 border-t border-slate-100 bg-slate-50/70">
+      <div className="p-3 border-t border-slate-100 bg-slate-50/70 space-y-2">
+        <PWAInstallButton variant="full" />
         <div className="flex items-center justify-between gap-2 p-2 bg-white border border-slate-200/80 rounded-xl shadow-2xs">
           <div className="flex items-center gap-2.5 min-w-0">
             <div
