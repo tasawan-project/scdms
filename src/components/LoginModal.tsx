@@ -13,34 +13,23 @@ import {
   getScoreCategory,
   formatStudentAdvisors
 } from '../utils/conductLogic';
-import { formatThaiDate } from '../utils/thaiDate';
 import { StudentAvatar } from './StudentAvatar';
-import { INITIAL_STANDARD_BEHAVIORS } from '../data/standardBehaviorsData';
 import {
   ShieldCheck,
   Lock,
   User,
   KeyRound,
   Search,
-  CheckCircle2,
   AlertCircle,
   Clock,
   School,
   GraduationCap,
   Eye,
   EyeOff,
-  UserCheck,
-  ArrowRight,
-  ShieldAlert,
   X,
-  FileText,
   RotateCcw,
-  Sparkles,
   Award,
   MinusCircle,
-  PlusCircle,
-  ChevronDown,
-  ChevronUp,
   Database
 } from 'lucide-react';
 import {
@@ -102,17 +91,12 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   // Student Score Verification Form state
   const [studentIdInput, setStudentIdInput] = useState('');
   const [isCheckingStudent, setIsCheckingStudent] = useState(false);
-  const [lookedUpLogs, setLookedUpLogs] = useState<ConductLog[]>([]);
   const [studentCheckResult, setStudentCheckResult] = useState<{
     status: 'IDLE' | 'FOUND' | 'NOT_FOUND';
     student?: Student;
     grant?: StudentAccessGrant;
     message?: string;
   }>({ status: 'IDLE' });
-
-  // Log filter tab & expansion state for student conduct history table
-  const [logFilterTab, setLogFilterTab] = useState<'ALL' | 'DEDUCT' | 'ADD'>('ALL');
-  const [expandedLogIds, setExpandedLogIds] = useState<Set<string>>(new Set());
 
   // Quick Supabase setup state when deployed without VITE_SUPABASE_* env vars
   const supabaseReady = isSupabaseConfigured();
@@ -160,67 +144,6 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       });
       setIsSavingQuickDb(false);
     }
-  };
-
-  // Build behaviors list for resolving behavior titles and descriptions
-  const allBehaviors = useMemo(() => {
-    const list = [...(standardBehaviors || []), ...INITIAL_STANDARD_BEHAVIORS];
-    const map = new Map<string, StandardConductBehavior>();
-    list.forEach(b => {
-      if (b && b.id && !map.has(b.id)) {
-        map.set(b.id, b);
-      }
-    });
-    return Array.from(map.values());
-  }, [standardBehaviors]);
-
-  // Helper to resolve title and description for conduct logs
-  const getLogBehaviorInfo = (log: ConductLog): { behaviorTitle: string; description: string } => {
-    if (log.behaviorTitle && log.behaviorTitle.trim()) {
-      const title = log.behaviorTitle.trim();
-      let desc = (log.description || '').trim();
-      if (!desc) {
-        const match = allBehaviors.find(
-          b => b.title.trim().toLowerCase() === title.toLowerCase() || b.id === log.behaviorId
-        );
-        if (match?.description && match.description.trim()) {
-          desc = match.description.trim();
-        } else if (log.reason && log.reason.trim() !== title) {
-          desc = log.reason.trim();
-        }
-      }
-      return { behaviorTitle: title, description: desc };
-    }
-
-    if (log.behaviorId) {
-      const match = allBehaviors.find(b => b.id === log.behaviorId);
-      if (match) {
-        return {
-          behaviorTitle: match.title,
-          description: (log.description || match.description || (log.reason !== match.title ? log.reason : '')).trim()
-        };
-      }
-    }
-
-    const cleanReason = (log.reason || '').trim();
-    if (cleanReason) {
-      if (cleanReason.includes(' : ')) {
-        const [t, ...rest] = cleanReason.split(' : ');
-        return {
-          behaviorTitle: t.trim(),
-          description: rest.join(' : ').trim()
-        };
-      }
-      return {
-        behaviorTitle: cleanReason,
-        description: (log.description || '').trim()
-      };
-    }
-
-    return {
-      behaviorTitle: log.type === 'DEDUCT' ? 'หักคะแนนความประพฤติ' : 'เพิ่มคะแนนความประพฤติ',
-      description: (log.description || '').trim()
-    };
   };
 
   if (isOpen === false) return null;
@@ -276,7 +199,6 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       s => s && (s.id.trim() === cleanId || s.id.trim().toLowerCase() === cleanId.toLowerCase())
     );
     let matchedGrants = grantList;
-    let specificLogs: ConductLog[] = [];
 
     // 2. Targeted single-student query from Firestore (saves thousands of Reads on login screen!)
     if (!student && onLookupStudentById) {
@@ -285,7 +207,6 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         const res = await onLookupStudentById(cleanId);
         if (res.student) {
           student = res.student;
-          specificLogs = res.logs || [];
           matchedGrants = res.grants || [];
         }
       } catch (err) {
@@ -296,15 +217,12 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     }
 
     if (!student) {
-      setLookedUpLogs([]);
       setStudentCheckResult({
         status: 'NOT_FOUND',
         message: `ไม่พบข้อมูลนักเรียนรหัส "${cleanId}" ในระบบ กรุณาตรวจสอบรหัสประจำตัวใหม่อีกครั้ง`
       });
       return;
     }
-
-    setLookedUpLogs(specificLogs);
 
     // Find active grant if any
     const activeGrant = matchedGrants.find(
@@ -333,30 +251,11 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         ? 'โรงเรียนเปิดระบบตรวจสอบคะแนนนักเรียน'
         : 'ตรวจสอบคะแนนผ่านรหัสประจำตัวนักเรียนเรียบร้อย'
     });
-
-    // Reset log filter and expansions on new student check
-    setLogFilterTab('ALL');
-    setExpandedLogIds(new Set());
   };
 
   const handleResetStudentCheck = () => {
     setStudentCheckResult({ status: 'IDLE' });
-    setLookedUpLogs([]);
     setStudentIdInput('');
-    setLogFilterTab('ALL');
-    setExpandedLogIds(new Set());
-  };
-
-  const toggleExpandLog = (id: string) => {
-    setExpandedLogIds(prev => {
-      const next = new Set(prev);
-      if (next.has(id)) {
-        next.delete(id);
-      } else {
-        next.add(id);
-      }
-      return next;
-    });
   };
 
   const schoolNameDisplay = systemSettings?.schoolNameTh || systemSettings?.schoolName || 'โรงเรียนตัวอย่างวิทยา';
@@ -375,21 +274,6 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         : Math.max(0, 100 - currentScore))
     : 0;
   const bankedPoints = checkedStudent?.bankedPoints ?? 0;
-
-  // Student conduct logs
-  const studentLogs = useMemo(() => {
-    if (!checkedStudent) return [];
-    const sourceLogs = lookedUpLogs.length > 0 ? lookedUpLogs : conductLogs;
-    return sourceLogs
-      .filter(l => l.studentId === checkedStudent.id)
-      .sort((a, b) => new Date(b.recordedAt).getTime() - new Date(a.recordedAt).getTime());
-  }, [conductLogs, lookedUpLogs, checkedStudent]);
-
-  // Filtered logs by tab
-  const filteredLogs = useMemo(() => {
-    if (logFilterTab === 'ALL') return studentLogs;
-    return studentLogs.filter(l => l.type === logFilterTab);
-  }, [studentLogs, logFilterTab]);
 
   const advisorDisplay = checkedStudent
     ? formatStudentAdvisors(checkedStudent, advisors, currentAcademicYear) || checkedStudent.advisorName || 'ยังไม่ได้ระบุ'
@@ -632,9 +516,6 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                     <GraduationCap className="w-5 h-5 text-indigo-600 shrink-0" />
                     <span>ตรวจสอบคะแนนความประพฤตินักเรียน</span>
                   </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    กรอกรหัสประจำตัวนักเรียน 5 หลัก เพื่อดูสรุปคะแนนคงเหลือและประวัติการบันทึกพฤติกรรม
-                  </p>
                 </div>
 
                 {checkedStudent && (
@@ -665,7 +546,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                           setStudentCheckResult({ status: 'IDLE' });
                         }
                       }}
-                      placeholder="พิมพ์รหัสนักเรียน เช่น 05505, 05506..."
+                      placeholder="พิมพ์รหัสนักเรียน"
                       className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono font-bold text-slate-900 focus:bg-white focus:ring-2 focus:ring-indigo-600 focus:outline-hidden transition-all shadow-inner"
                     />
                   </div>
@@ -807,224 +688,6 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                     </div>
                   </div>
 
-                  {/* 3. Conduct History Table (ตารางประวัติการบันทึกพฤติกรรม) */}
-                  <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3.5">
-                    {/* Table Header & Filter Tabs */}
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-3 border-b border-slate-100">
-                      <div className="flex items-center gap-2">
-                        <FileText className="w-4 h-4 text-indigo-600 shrink-0" />
-                        <h4 className="font-bold text-slate-900 text-sm">
-                          ตารางประวัติการบันทึกพฤติกรรม
-                        </h4>
-                        <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
-                          {studentLogs.length} รายการ
-                        </span>
-                      </div>
-
-                      {/* Filter pills */}
-                      <div className="flex items-center bg-slate-100 p-1 rounded-xl text-xs font-medium self-start sm:self-auto">
-                        <button
-                          type="button"
-                          onClick={() => setLogFilterTab('ALL')}
-                          className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
-                            logFilterTab === 'ALL'
-                              ? 'bg-white text-slate-900 shadow-2xs font-bold'
-                              : 'text-slate-600 hover:text-slate-900'
-                          }`}
-                        >
-                          ทั้งหมด ({studentLogs.length})
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setLogFilterTab('DEDUCT')}
-                          className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
-                            logFilterTab === 'DEDUCT'
-                              ? 'bg-white text-rose-700 shadow-2xs font-bold'
-                              : 'text-slate-600 hover:text-rose-700'
-                          }`}
-                        >
-                          ตัดคะแนน ({studentLogs.filter(l => l.type === 'DEDUCT').length})
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setLogFilterTab('ADD')}
-                          className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
-                            logFilterTab === 'ADD'
-                              ? 'bg-white text-emerald-700 shadow-2xs font-bold'
-                              : 'text-slate-600 hover:text-emerald-700'
-                          }`}
-                        >
-                          เพิ่มคะแนน ({studentLogs.filter(l => l.type === 'ADD').length})
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Table View */}
-                    {filteredLogs.length === 0 ? (
-                      <div className="text-center py-8 bg-slate-50/70 rounded-xl border border-dashed border-slate-200">
-                        <ShieldCheck className="w-8 h-8 text-emerald-500 mx-auto mb-1.5" />
-                        <p className="text-xs font-bold text-slate-800">
-                          ไม่พบประวัติการบันทึกพฤติกรรมในหมวดนี้
-                        </p>
-                        <p className="text-[11px] text-slate-500 mt-0.5">
-                          นักเรียนมีความประพฤติดีเรียบร้อย ไม่มีประวัติถูกตัดคะแนน
-                        </p>
-                      </div>
-                    ) : (
-                      <div className="overflow-x-auto rounded-xl border border-slate-100 max-h-72 overflow-y-auto">
-                        <table className="w-full text-left text-xs">
-                          <thead className="bg-slate-50 text-slate-600 text-[11px] uppercase border-b border-slate-200 sticky top-0 z-10 shadow-2xs">
-                            <tr>
-                              <th className="py-2.5 px-3 whitespace-nowrap">วันที่</th>
-                              <th className="py-2.5 px-2.5 whitespace-nowrap">ประเภท</th>
-                              <th className="py-2.5 px-3 min-w-[180px]">รายละเอียดพฤติกรรม</th>
-                              <th className="py-2.5 px-2.5 text-right whitespace-nowrap">คะแนน</th>
-                              <th className="py-2.5 px-2.5 text-right whitespace-nowrap">คงเหลือ</th>
-                              <th className="py-2.5 px-2 text-center w-8"></th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-100">
-                            {filteredLogs.map(log => {
-                              const isDeduct = log.type === 'DEDUCT';
-                              const isExpanded = expandedLogIds.has(log.id);
-                              const behaviorInfo = getLogBehaviorInfo(log);
-
-                              return (
-                                <React.Fragment key={log.id}>
-                                  <tr
-                                    onClick={() => toggleExpandLog(log.id)}
-                                    className={`hover:bg-slate-50 transition-colors cursor-pointer ${
-                                      isExpanded ? 'bg-indigo-50/30' : ''
-                                    }`}
-                                  >
-                                    <td className="py-2.5 px-3 whitespace-nowrap text-slate-600 font-medium">
-                                      <div>{formatThaiDate(log.recordedAt, 'short')}</div>
-                                      {log.violationDate && (
-                                        <div className="text-[10px] text-amber-700 font-normal">
-                                          เกิดเหตุ: {formatThaiDate(log.violationDate, 'short')}
-                                        </div>
-                                      )}
-                                    </td>
-                                    <td className="py-2.5 px-2.5 whitespace-nowrap">
-                                      <span
-                                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                          isDeduct
-                                            ? 'bg-rose-100 text-rose-800'
-                                            : 'bg-emerald-100 text-emerald-800'
-                                        }`}
-                                      >
-                                        {isDeduct ? 'หักคะแนน' : 'เพิ่มคะแนน'}
-                                      </span>
-                                    </td>
-                                    <td className="py-2.5 px-3 min-w-[180px] max-w-xs">
-                                      <div
-                                        className="font-bold text-slate-800 text-xs truncate"
-                                        title={behaviorInfo.behaviorTitle}
-                                      >
-                                        {behaviorInfo.behaviorTitle}
-                                      </div>
-                                      {behaviorInfo.description ? (
-                                        <div
-                                          className="text-slate-500 text-[11px] truncate mt-0.5"
-                                          title={behaviorInfo.description}
-                                        >
-                                          {behaviorInfo.description}
-                                        </div>
-                                      ) : null}
-                                    </td>
-                                    <td className="py-2.5 px-2.5 text-right font-mono font-bold whitespace-nowrap">
-                                      <span className={isDeduct ? 'text-rose-600' : 'text-emerald-600'}>
-                                        {isDeduct ? `-${log.points}` : `+${log.points}`}
-                                      </span>
-                                    </td>
-                                    <td className="py-2.5 px-2.5 text-right font-mono font-bold text-slate-800 whitespace-nowrap">
-                                      {log.scoreAfter ?? 100}
-                                    </td>
-                                    <td className="py-2.5 px-2 text-center text-slate-400">
-                                      {isExpanded ? (
-                                        <ChevronUp className="w-3.5 h-3.5 mx-auto text-indigo-600" />
-                                      ) : (
-                                        <ChevronDown className="w-3.5 h-3.5 mx-auto" />
-                                      )}
-                                    </td>
-                                  </tr>
-
-                                  {/* Expanded Row Detail */}
-                                  {isExpanded && (
-                                    <tr className="bg-slate-50/90">
-                                      <td colSpan={6} className="p-3 border-t border-slate-100">
-                                        <div className="space-y-2 text-xs text-slate-600">
-                                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                            <div>
-                                              <span className="text-slate-400 block text-[10px]">
-                                                หัวข้อ / ชื่อพฤติกรรมมาตรฐาน:
-                                              </span>
-                                              <span className="font-bold text-slate-800">
-                                                {behaviorInfo.behaviorTitle}
-                                              </span>
-                                              {log.category && (
-                                                <span className="inline-block ml-1 text-[10px] text-slate-500 bg-slate-200/80 px-1.5 py-0.2 rounded">
-                                                  หมวด: {log.category}
-                                                </span>
-                                              )}
-                                            </div>
-                                            <div>
-                                              <span className="text-slate-400 block text-[10px]">
-                                                ผู้บันทึกข้อมูล:
-                                              </span>
-                                              <span className="font-bold text-slate-800">
-                                                {log.recordedByName || log.recordedBy || 'เจ้าหน้าที่'}
-                                              </span>
-                                            </div>
-                                          </div>
-
-                                          {behaviorInfo.description && (
-                                            <div>
-                                              <span className="text-slate-400 block text-[10px]">
-                                                เกณฑ์การพิจารณา / รายละเอียด:
-                                              </span>
-                                              <p className="text-slate-700 leading-relaxed">
-                                                {behaviorInfo.description}
-                                              </p>
-                                            </div>
-                                          )}
-
-                                          {log.notes && (
-                                            <div className="p-2 bg-amber-50 rounded-lg border border-amber-200/80 text-[11px] text-amber-900">
-                                              <strong className="block font-bold">บันทึกเพิ่มเติม:</strong>
-                                              <p className="mt-0.5">{log.notes}</p>
-                                            </div>
-                                          )}
-                                        </div>
-                                      </td>
-                                    </tr>
-                                  )}
-                                </React.Fragment>
-                              );
-                            })}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-
-                    {/* Table Footer Summary Bar */}
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-slate-100 text-xs text-slate-600">
-                      <span className="text-[11px] text-slate-500">
-                        แสดง <strong>{filteredLogs.length}</strong> จาก <strong>{studentLogs.length}</strong> รายการ
-                      </span>
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-rose-50 text-rose-700 font-bold border border-rose-200 text-[11px]">
-                          <span>รวมหักสะสม:</span>
-                          <span className="font-mono">-{totalDeducted}</span>
-                        </span>
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-emerald-50 text-emerald-700 font-bold border border-emerald-200 text-[11px]">
-                          <span>สำรองสะสม:</span>
-                          <span className="font-mono">+{bankedPoints}</span>
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
                   {/* Actions Bar */}
                   <div className="flex items-center justify-center sm:justify-start pt-2">
                     <button
@@ -1041,12 +704,9 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 
               {/* Helper text when idle */}
               {studentCheckResult.status === 'IDLE' && (
-                <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl space-y-2 text-center text-xs text-slate-500">
+                <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl text-center text-xs text-slate-500">
                   <p className="font-semibold text-slate-700">
                     💡 นักเรียนสามารถตรวจสอบผลคะแนนความประพฤติได้ด้วยตนเอง
-                  </p>
-                  <p className="text-[11px] text-slate-500 max-w-md mx-auto leading-relaxed">
-                    พิมพ์รหัสประจำตัวนักเรียน 5 หลัก (เช่น 05505) แล้วกดปุ่ม &quot;ตรวจสอบ&quot; ระบบจะแสดงสรุปคะแนนคงเหลือปัจจุบัน คะแนนที่ถูกหัก คะแนนสำรอง และตารางประวัติการบันทึกพฤติกรรมทันที
                   </p>
                 </div>
               )}
