@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState } from 'react';
 import {
   AppUser,
   SystemSettings,
@@ -29,7 +29,6 @@ import {
   X,
   RotateCcw,
   Award,
-  MinusCircle,
   Database
 } from 'lucide-react';
 import {
@@ -268,11 +267,6 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     : null;
   const scoreCategory = checkedStudent ? getScoreCategory(checkedStudent, systemSettings) : null;
   const currentScore = checkedStudent?.currentScore ?? 100;
-  const totalDeducted = checkedStudent
-    ? (checkedStudent.totalDeductedPoints !== undefined
-        ? checkedStudent.totalDeductedPoints
-        : Math.max(0, 100 - currentScore))
-    : 0;
   const bankedPoints = checkedStudent?.bankedPoints ?? 0;
 
   const advisorDisplay = checkedStudent
@@ -628,9 +622,9 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                     </div>
                   </div>
 
-                  {/* 2. Three Bento Score Summary Cards */}
-                  {/* สรุปคะแนนคงเหลือปัจจุบัน | คะแนนที่ถูกหัก | คะแนนสำรอง */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {/* 2. Two Bento Score Summary Cards */}
+                  {/* สรุปคะแนนคงเหลือปัจจุบัน | คะแนนสำรอง */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {/* Card 1: สรุปคะแนนคงเหลือปัจจุบัน */}
                     <div className="bg-slate-50 border border-slate-200/90 rounded-2xl p-4 text-center flex flex-col justify-between shadow-2xs">
                       <div className="text-xs font-bold text-slate-600 flex items-center justify-center gap-1.5 mb-1.5">
@@ -655,23 +649,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                       </div>
                     </div>
 
-                    {/* Card 2: คะแนนที่ถูกหัก */}
-                    <div className="bg-rose-50/70 border border-rose-200/90 rounded-2xl p-4 text-center flex flex-col justify-between shadow-2xs">
-                      <div className="text-xs font-bold text-rose-800 flex items-center justify-center gap-1.5 mb-1.5">
-                        <MinusCircle className="w-4 h-4 text-rose-600 shrink-0" />
-                        <span>คะแนนที่ถูกหัก</span>
-                      </div>
-                      <div className="my-1">
-                        <span className="text-3xl sm:text-4xl font-black font-mono text-rose-600">
-                          {totalDeducted > 0 ? `-${totalDeducted}` : '0'}
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-rose-700/80 font-medium">
-                        คะแนนที่ถูกหักสะสมปัจจุบัน
-                      </div>
-                    </div>
-
-                    {/* Card 3: คะแนนสำรอง */}
+                    {/* Card 2: คะแนนสำรอง */}
                     <div className="bg-emerald-50/70 border border-emerald-200/90 rounded-2xl p-4 text-center flex flex-col justify-between shadow-2xs">
                       <div className="text-xs font-bold text-emerald-800 flex items-center justify-center gap-1.5 mb-1.5">
                         <Award className="w-4 h-4 text-emerald-600 shrink-0" />
